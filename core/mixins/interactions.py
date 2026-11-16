@@ -1,6 +1,6 @@
 """Observation-window interactions and user state.
 
-Mixin for ProactiveVirtualDailyPlugin; split out of main.py without behaviour changes.
+Mixin for SimLifeWorldPlugin; split out of main.py without behaviour changes.
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
@@ -16,12 +16,25 @@ from astrbot.core.agent.message import TextPart
 from astrbot.core.provider.entities import ProviderRequest
 
 from .. import (
+    absence,
     affection,
+    chat_digest,
+    food,
+    her_feelings,
+    owner_context,
+    owner_mood,
+    owner_people,
+    owner_profile,
+    owner_routines,
 )
+from ..proactive import session_kind
 from ..schedule_edit import insert_activity
 from ..utils import (
     timeline_item_at,
 )
+
+
+AWAKE_AGAIN_MINUTES = 20  # a message this long after "good night" means he is up again
 
 
 class InteractionsMixin:
@@ -31,14 +44,14 @@ class InteractionsMixin:
     async def _interaction_loop(self) -> None:
         config = self.interactions.settings(self._interaction_settings())
         interval = max(1, int(config["poll_seconds"]))
-        logger.info("[虚拟人生] 即时互动已启动，轮询间隔=%ss", interval)
+        logger.info("[模拟人生] 即时互动已启动，轮询间隔=%ss", interval)
         while True:
             try:
                 await self._process_interactions()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # pragma: no cover - defensive
-                logger.warning("[虚拟人生] 即时互动处理失败: %s", exc)
+                logger.warning("[模拟人生] 即时互动处理失败: %s", exc)
             await asyncio.sleep(interval)
 
     async def _process_interactions(self) -> None:
@@ -49,7 +62,7 @@ class InteractionsMixin:
             for request in self.interactions.pending(limit=3):
                 if not self.interactions.claim(request):
                     logger.info(
-                        "[虚拟人生] 互动请求已被认领或存在重复，跳过 id=%s",
+                        "[模拟人生] 互动请求已被认领或存在重复，跳过 id=%s",
                         request.get("id"),
                     )
                     continue
@@ -57,7 +70,7 @@ class InteractionsMixin:
                     await self._handle_interaction(request, config)
                 except Exception as exc:
                     logger.warning(
-                        "[虚拟人生] 互动失败 id=%s: %s", request.get("id"), exc
+                        "[模拟人生] 互动失败 id=%s: %s", request.get("id"), exc
                     )
                     self.interactions.write_response(
                         request,
@@ -129,6 +142,10 @@ class InteractionsMixin:
     async def _handle_interaction(self, request: dict, config: dict) -> None:
         persona = await self.personas.resolve(None)
         now = self._now()
+        try:
+            food.settle_due(self.data_dir, now)
+        except Exception:
+            logger.debug("[模拟人生] 冰箱结算失败", exc_info=True)
         affection_action = str(request.get("affection_action") or "")
         action_thresholds = {
             "headpat": 100,
@@ -154,7 +171,7 @@ class InteractionsMixin:
                 qq = await self._sync_interaction_qq(request, result, config)
                 self.interactions.write_response(request, result, qq=qq)
                 logger.info(
-                    "[虚拟人生] 关系动作被拒绝 action=%s score=%s required=%s",
+                    "[模拟人生] 关系动作被拒绝 action=%s score=%s required=%s",
                     affection_action,
                     relation.get("score"),
                     required,
@@ -184,7 +201,7 @@ class InteractionsMixin:
             qq = await self._sync_interaction_qq(request, result, config)
             self.interactions.write_response(request, result, qq=qq)
             logger.info(
-                "[虚拟人生] 互动被拒绝：她不在家 location=%s item=%s",
+                "[模拟人生] 互动被拒绝：她不在家 location=%s item=%s",
                 where,
                 request.get("item_id"),
             )
@@ -193,7 +210,7 @@ class InteractionsMixin:
         if not user_sleeping and self.user_states.is_sleeping(now):
             # 主人在观察窗里点了别的东西（或打字说话），说明已经起来活动了。
             self.user_states.clear()
-            logger.info("[虚拟人生] 主人在观察窗活动，清除睡眠状态")
+            logger.info("[模拟人生] 主人在观察窗活动，清除睡眠状态")
         history_text, history_items = await self._interaction_history(config)
         avoid_lines = (
             self.interactions.recent_assistant_texts(history_items, 4)
@@ -224,7 +241,7 @@ class InteractionsMixin:
             result.get("speech", ""), avoid_lines
         ):
             logger.info(
-                "[虚拟人生] 互动回复与前文重复，重写一次 id=%s speech=%s",
+                "[模拟人生] 互动回复与前文重复，重写一次 id=%s speech=%s",
                 request.get("id"),
                 result.get("speech"),
             )
@@ -257,7 +274,7 @@ class InteractionsMixin:
                 result["used"] = usage["used"]
                 result["missing"] = usage["missing"]
                 logger.info(
-                    "[虚拟人生] 互动做菜扣减库存 dish=%s used=%s missing=%s",
+                    "[模拟人生] 互动做菜扣减库存 dish=%s used=%s missing=%s",
                     (result.get("dish") or {}).get("name"),
                     [f"{item['name']}x{item['amount']}" for item in usage["used"]],
                     usage["missing"],
@@ -306,9 +323,9 @@ class InteractionsMixin:
                 now=self._now(),
             )
         except Exception as exc:
-            logger.debug("[虚拟人生] 增加好感失败: %s", exc)
+            logger.debug("[模拟人生] 增加好感失败: %s", exc)
         logger.info(
-            "[虚拟人生] 互动完成 id=%s kind=%s qq=%s speech=%s",
+            "[模拟人生] 互动完成 id=%s kind=%s qq=%s speech=%s",
             payload.get("id"),
             payload.get("kind"),
             qq.get("sent"),
@@ -355,9 +372,9 @@ class InteractionsMixin:
                 {"role": "user", "content": [{"type": "text", "text": user_text}]},
                 {"role": "assistant", "content": [{"type": "text", "text": speech}]},
             )
-            logger.debug("[虚拟人生] 互动已写入对话历史 umo=%s", umo)
+            logger.debug("[模拟人生] 互动已写入对话历史 umo=%s", umo)
         except Exception as exc:
-            logger.warning("[虚拟人生] 写入互动历史失败 umo=%s: %s", umo, exc)
+            logger.warning("[模拟人生] 写入互动历史失败 umo=%s: %s", umo, exc)
 
     USER_SLEEP_PATTERN = (
         "晚安",
@@ -371,7 +388,7 @@ class InteractionsMixin:
         "躺下",
     )
 
-    USER_WAKE_PATTERN = ("我醒了", "睡醒", "醒了", "起床", "早安", "我起了")
+    USER_WAKE_PATTERN = ("我醒了", "睡醒", "醒了", "起床", "早安", "我起了", "早上好", "早呀", "早啊")
 
     def _detect_user_sleep(self, request: dict, now: datetime) -> bool:
         """观察窗里点床说「我上床睡了」时，记录主人在睡觉；说醒则清除。"""
@@ -384,11 +401,11 @@ class InteractionsMixin:
         if wants_wake:
             if self.user_states.is_sleeping(now):
                 self.user_states.clear()
-                logger.info("[虚拟人生] 主人醒了，清除睡眠状态")
+                logger.info("[模拟人生] 主人醒了，清除睡眠状态")
             return False
         if is_bed and wants_sleep:
             self.user_states.set_sleeping(now, place="卧室的床上", source="window")
-            logger.info("[虚拟人生] 记录主人在床上睡觉 text=%s", text[:40])
+            logger.info("[模拟人生] 记录主人在床上睡觉 text=%s", text[:40])
             return True
         return False
 
@@ -399,28 +416,63 @@ class InteractionsMixin:
         if any(word in message for word in self.USER_WAKE_PATTERN):
             if self.user_states.is_sleeping(now):
                 self.user_states.clear()
-                logger.info("[虚拟人生] 主人在聊天里说自己醒了，清除睡眠状态")
+                logger.info("[模拟人生] 主人在聊天里说自己醒了，清除睡眠状态")
             return
         sleep_hint = re.search(
             r"(我(要|去|先|准备|该|得)?去?睡|我去睡|准备睡|睡觉了|晚安|困了)",
             message,
         )
-        if sleep_hint and not any(word in message for word in ("你睡", "睡得")):
+        if not sleep_hint:
+            since = self.user_states.sleeping_since(now)
+            # still talking a while after saying good night: he is evidently awake
+            if since is not None and now - since >= timedelta(minutes=AWAKE_AGAIN_MINUTES):
+                self.user_states.clear()
+                logger.info("[模拟人生] 主人说完要睡后又来聊天，清除睡眠状态")
+            return
+        if not any(word in message for word in ("你睡", "睡得")):
             if not self.user_states.is_sleeping(now):
                 self.user_states.set_sleeping(
                     now, place="QQ 聊天里说要去睡", source="chat"
                 )
-                logger.info("[虚拟人生] 主人在聊天里说要去睡，记录睡眠状态")
+                logger.info("[模拟人生] 主人在聊天里说要去睡，记录睡眠状态")
 
     async def _inject_user_state(
         self, event: AstrMessageEvent, req: ProviderRequest
     ) -> None:
-        """普通聊天里注入主人睡眠状态，回复才会轻声。"""
-        text = self.user_states.describe(self._now())
-        if not text:
+        """普通聊天里注入主人睡眠状态和此刻的情绪，回复才会贴着他。"""
+        now = self._now()
+        text = self.user_states.describe(now)
+        if text:
+            req.extra_user_content_parts.append(TextPart(text=text).mark_as_temp())
+            logger.info("[模拟人生] 注入主人睡眠状态 umo=%s", event.unified_msg_origin)
+        umo = event.unified_msg_origin
+        if session_kind(umo) == "group":
             return
-        req.extra_user_content_parts.append(TextPart(text=text).mark_as_temp())
-        logger.info("[虚拟人生] 注入主人睡眠状态 umo=%s", event.unified_msg_origin)
+        delivery = self.config.get("delivery_settings", {}) or {}
+        notes: dict[str, str] = {}
+        welcome = event.get_extra("simlife_welcome_back_days", 0) if hasattr(event, "get_extra") else 0
+        if welcome and delivery.get("absence_enable", True):
+            notes["welcome"] = absence.welcome_note(int(welcome))
+        message = str(event.get_message_str() or "") if hasattr(event, "get_message_str") else ""
+        readers = (
+            ("feelings", "her_feelings_enable", lambda: her_feelings.chat_note(self.data_dir, umo, now)),
+            ("mood", "owner_mood_enable", lambda: owner_mood.chat_note(self.data_dir, umo, now)),
+            ("routine", "owner_routines_enable", lambda: owner_routines.chat_note(self.data_dir, now)),
+            ("people", "owner_people_enable", lambda: owner_people.chat_note(self.data_dir, message, now)),
+            ("profile", "owner_profile_enable", lambda: owner_profile.chat_note(self.data_dir)),
+            ("digest", "chat_digest_enable", lambda: chat_digest.chat_note(self.data_dir, umo, now.date())),
+        )
+        for kind, switch, read in readers:
+            if not delivery.get(switch, True):
+                continue
+            try:
+                notes[kind] = read()
+            except Exception:
+                logger.debug("[模拟人生] 读取「%s」失败", kind, exc_info=True)
+        budget = (self.config.get("smart_context_injection", {}) or {}).get("companion_max_chars", owner_context.DEFAULT_BUDGET)
+        block = owner_context.join(notes, budget)
+        if block:
+            req.extra_user_content_parts.append(TextPart(text=block).mark_as_temp())
 
     async def _insert_interaction_activity(
         self, request: dict, result: dict, config: dict
@@ -431,7 +483,7 @@ class InteractionsMixin:
         if str(request.get("item_id") or "") == "bed" and any(
             word in str(request.get("text") or "") for word in self.USER_SLEEP_PATTERN
         ):
-            logger.info("[虚拟人生] 主人在睡觉，跳过日程插入")
+            logger.info("[模拟人生] 主人在睡觉，跳过日程插入")
             return
         persona = await self.personas.resolve(None)
         now = self._now()
@@ -484,7 +536,7 @@ class InteractionsMixin:
                     raw, default_minutes=default_minutes
                 )
             except Exception as exc:
-                logger.warning("[虚拟人生] 日程插入判定失败: %s", exc)
+                logger.warning("[模拟人生] 日程插入判定失败: %s", exc)
                 decision = {}
             if decision:
                 insert = bool(decision["insert"])
@@ -498,7 +550,7 @@ class InteractionsMixin:
                 insert = bool(dish)
                 reason = "fallback"
             logger.info(
-                "[虚拟人生] 日程插入判定 insert=%s reason=%s activity=%s minutes=%s",
+                "[模拟人生] 日程插入判定 insert=%s reason=%s activity=%s minutes=%s",
                 insert,
                 reason,
                 activity,
@@ -510,17 +562,17 @@ class InteractionsMixin:
         try:
             updated = insert_activity(plan, now, minutes, activity, place)
         except Exception as exc:
-            logger.warning("[虚拟人生] 互动活动写入日程失败: %s", exc)
+            logger.warning("[模拟人生] 互动活动写入日程失败: %s", exc)
             return
         try:
             key = self.storage.plan_key(date_str, persona.id)
             self.storage.plans[key] = updated
             await self.storage.save_plans()
         except Exception as exc:
-            logger.warning("[虚拟人生] 保存互动日程失败: %s", exc)
+            logger.warning("[模拟人生] 保存互动日程失败: %s", exc)
             return
         logger.info(
-            "[虚拟人生] 已把互动写入今日日程 activity=%s location=%s 时长=%s分钟 (reason=%s)",
+            "[模拟人生] 已把互动写入今日日程 activity=%s location=%s 时长=%s分钟 (reason=%s)",
             activity,
             place or "-",
             minutes,
@@ -552,11 +604,11 @@ class InteractionsMixin:
             )
             if text:
                 logger.debug(
-                    "[虚拟人生] 互动参考历史 umo=%s 行数=%s", umo, text.count("\n") + 1
+                    "[模拟人生] 互动参考历史 umo=%s 行数=%s", umo, text.count("\n") + 1
                 )
             return text, history
         except Exception as exc:
-            logger.warning("[虚拟人生] 读取互动历史失败 umo=%s: %s", umo, exc)
+            logger.warning("[模拟人生] 读取互动历史失败 umo=%s: %s", umo, exc)
             return "", []
 
     def _interaction_ingredients(self) -> list[str]:
@@ -605,7 +657,7 @@ class InteractionsMixin:
         request_id = str(request.get("id") or "")
         if not self.interactions.claim_sent(request_id):
             logger.warning(
-                "[虚拟人生] 互动已发送过，跳过重复 QQ 消息 id=%s", request_id
+                "[模拟人生] 互动已发送过，跳过重复 QQ 消息 id=%s", request_id
             )
             record["error"] = "duplicate"
             return record
@@ -615,7 +667,7 @@ class InteractionsMixin:
         except Exception as exc:
             self.interactions.release_sent(request_id)
             record["error"] = f"{type(exc).__name__}: {exc}"
-            logger.warning("[虚拟人生] 互动同步 QQ 失败 umo=%s: %s", umo, exc)
+            logger.warning("[模拟人生] 互动同步 QQ 失败 umo=%s: %s", umo, exc)
             return record
         if not sent:
             self.interactions.release_sent(request_id)

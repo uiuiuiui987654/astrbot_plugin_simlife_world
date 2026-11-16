@@ -534,6 +534,82 @@ def _save(data_dir: Path, content: dict[str, Any]) -> None:
 
 RECENT_AVOID_DAYS = 14
 
+# What an event needs from her day: (words in the event, words one of which the day must have).
+# The event is picked at midnight before the schedule exists, so "图书馆靠窗的位置空着" used to
+# land on a day at the art gallery, and "公交晚点" on a day she only cycled.
+NEEDS = (
+    (("图书馆",), ("图书馆",)),
+    (("公交", "站台"), ("公交", "巴士")),
+    (("地铁",), ("地铁",)),
+    (("共享单车", "单车"), ("单车", "骑车", "骑")),
+    (("夜市",), ("夜市",)),
+    (("公司",), ("公司", "上班", "办公")),
+    (("会议", "打印机", "手里的活", "关电脑", "写到一半"), ("工作", "上班", "开会", "接单", "写代码", "画图", "剪辑", "备课", "加班")),
+    (("外卖",), ("外卖",)),
+    (("午睡",), ("午睡", "小睡")),
+    (("晚饭盐", "照着食谱", "烤了一盘", "吐司烤焦"), ("做", "煮", "炒", "烤", "下厨")),
+    (("咖啡店",), ("咖啡",)),
+    (("书店",), ("书店",)),
+    (("出门", "路过", "路边", "路上", "街", "巷口", "地下通道", "报刊亭", "便利店", "水果摊", "奶茶店", "排队", "路口", "车盖", "被人认错"),
+     ("路上", "出门", "步行", "骑", "开车", "打车", "去", "散步", "逛")),
+)
+WEATHER_NEEDS = (
+    (("下雨", "下了一阵雨", "没带伞", "雨气", "积水"), ("雨",)),
+    (("太阳", "晒被子", "晒过"), ("晴", "阳光", "太阳")),
+    (("起了雾",), ("雾",)),
+    (("降下来",), ("降温", "冷", "寒")),
+)
+
+
+def _day_text(plan: Any) -> tuple[str, str]:
+    timeline = getattr(plan, "timeline", None)
+    if timeline is None and isinstance(plan, dict):
+        timeline = plan.get("timeline")
+    parts = []
+    for item in timeline or ():
+        get = item.get if isinstance(item, dict) else (lambda key, default="", _item=item: getattr(_item, key, default))
+        parts.append(f"{get('activity', '')} {get('location', '')}")
+    weather = getattr(plan, "weather", None) if not isinstance(plan, dict) else plan.get("weather")
+    if isinstance(weather, dict):
+        weather_text = " ".join(str(weather.get(key) or "") for key in ("condition", "description", "label"))
+    else:
+        weather_text = " ".join(str(getattr(weather, key, "") or "") for key in ("condition", "description", "label")) if weather else ""
+    return " ".join(parts), weather_text
+
+
+def fits(summary: str, plan: Any) -> bool:
+    """Whether an event could have happened on the day ``plan`` describes."""
+    text = str(summary or "")
+    day, weather = _day_text(plan)
+    for words, needs in NEEDS:
+        if any(word in text for word in words) and not any(need in day for need in needs):
+            return False
+    for words, needs in WEATHER_NEEDS:
+        if any(word in text for word in words) and weather and not any(need in weather for need in needs):
+            return False
+    return True
+
+
+def fit_to_plan(data_dir: Path, persona: str, day: str, plan: Any) -> dict[str, Any] | None:
+    """Swap the day's event for one that fits the finished schedule; returns the new entry or ``None``."""
+    day_text = str(day)
+    with LOCK:
+        content = _load(data_dir)
+        entries = content.setdefault("personas", {}).setdefault(str(persona), {})
+        current = entries.get(day_text)
+        if not isinstance(current, dict) or fits(str(current.get("summary") or ""), plan):
+            return None
+        recent = _recent_titles(entries, day_text) | {str(current.get("title") or "")}
+        candidates = [event for event in EVENTS if event[0] not in recent and fits(event[1], plan)]
+        candidates = candidates or [event for event in EVENTS if fits(event[1], plan)]
+        if not candidates:
+            return None
+        title, summary, mood = random.Random(f"{persona}:{day_text}:fit").choice(candidates)
+        entry = {**current, "title": title, "summary": summary, "mood": mood, "fitted_from": current.get("title")}
+        entries[day_text] = entry
+        _save(data_dir, content)
+        return entry
+
 
 def _recent_titles(entries: dict[str, Any], day_text: str) -> set[str]:
     """Collect titles used on nearby days so the daily event does not repeat."""
@@ -557,11 +633,14 @@ def _pick_event(
     rng: random.Random,
     day_text: str,
     entries: dict[str, Any],
+    exclude: str = "",
 ) -> tuple[str, str, int]:
     recent_titles = _recent_titles(entries, day_text)
+    if exclude:
+        recent_titles.add(exclude)
     candidates = [event for event in EVENTS if event[0] not in recent_titles]
     if not candidates:
-        candidates = list(EVENTS)
+        candidates = [event for event in EVENTS if event[0] != exclude] or list(EVENTS)
     return rng.choice(candidates)
 
 
@@ -608,9 +687,15 @@ def reroll(
         content = _load(data_dir)
         personas = content.setdefault("personas", {})
         entries = personas.setdefault(str(persona), {})
-        entries.pop(day_text, None)
-        rng = random.Random(f"{persona}:{day_text}:reroll")
-        title, summary, mood = _pick_event(rng, day_text, entries)
+        previous = entries.pop(day_text, None)
+        previous_title = (
+            str(previous.get("title") or "") if isinstance(previous, dict) else ""
+        )
+        # 种子带上被替换的事件，连续重抽不会一直抽到同一个
+        rng = random.Random(f"{persona}:{day_text}:reroll:{previous_title}")
+        title, summary, mood = _pick_event(
+            rng, day_text, entries, exclude=previous_title
+        )
         entry = {
             "date": day_text,
             "title": title,

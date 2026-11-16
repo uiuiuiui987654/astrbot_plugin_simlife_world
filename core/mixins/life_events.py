@@ -1,6 +1,6 @@
 """Money, deliveries, diaries, anniversaries and garage returns.
 
-Mixin for ProactiveVirtualDailyPlugin; split out of main.py without behaviour changes.
+Mixin for SimLifeWorldPlugin; split out of main.py without behaviour changes.
 """
 
 from __future__ import annotations
@@ -10,13 +10,16 @@ from datetime import datetime, timedelta
 
 from astrbot.api import logger
 
+from .. import her_name
 from .. import (
     affection,
     books,
     delivery,
     diary,
+    diary_voice,
     garage,
     item_effects,
+    life_memory,
     money,
     view_state,
     weekly,
@@ -30,7 +33,7 @@ class LifeEventsMixin:
         try:
             trips = garage.recent_returns(self.data_dir, persona.id, now=now, hours=36)
         except Exception as exc:
-            logger.warning("[虚拟人生] 检查回车记录失败: %s", exc)
+            logger.warning("[模拟人生] 检查回车记录失败: %s", exc)
             return
         for trip in trips:
             try:
@@ -57,7 +60,7 @@ class LifeEventsMixin:
                     )
                 garage.mark_noted(self.data_dir, persona.id, str(trip.get("id") or ""))
             except Exception as exc:
-                logger.warning("[虚拟人生] 记录回车失败: %s", exc)
+                logger.warning("[模拟人生] 记录回车失败: %s", exc)
 
     async def _ensure_world_event(self, persona, day) -> dict | None:
         try:
@@ -65,7 +68,7 @@ class LifeEventsMixin:
                 self.data_dir, persona.id, day.isoformat()
             )
         except Exception as exc:
-            logger.warning("[虚拟人生] 生成今日小事失败: %s", exc)
+            logger.warning("[模拟人生] 生成今日小事失败: %s", exc)
             return None
         if event.get("created") and int(event.get("mood") or 0) != 0:
             try:
@@ -78,14 +81,36 @@ class LifeEventsMixin:
                     ttl_minutes=12 * 60,
                 )
             except Exception:
-                logger.debug("[虚拟人生] _ensure_world_event 出错，已忽略", exc_info=True)
+                logger.debug("[模拟人生] _ensure_world_event 出错，已忽略", exc_info=True)
             logger.info(
-                "[虚拟人生] 今日小事 persona=%s title=%s mood=%s",
+                "[模拟人生] 今日小事 persona=%s title=%s mood=%s",
                 persona.id,
                 event.get("title"),
                 event.get("mood"),
             )
         return event
+
+    def _fit_world_event(self, persona, day, plan) -> None:
+        """Once the day's schedule exists, make sure its small event could happen on it."""
+        if plan is None or not getattr(plan, "has_schedule", False):
+            return
+        try:
+            swapped = world_events.fit_to_plan(self.data_dir, persona.id, day.isoformat(), plan)
+        except Exception:
+            logger.debug("[模拟人生] 调整今日小事失败", exc_info=True)
+            return
+        if swapped:
+            logger.info("[模拟人生] 今日小事和日程对不上，%s → %s", swapped.get("fitted_from"), swapped.get("title"))
+            try:
+                item_effects.relabel(
+                    self.data_dir,
+                    persona.id,
+                    f"今天的小事：{swapped.get('fitted_from')}",
+                    f"今天的小事：{swapped.get('title')}",
+                    {"mood": int(swapped.get("mood") or 0)},
+                )
+            except Exception:
+                logger.debug("[模拟人生] 更新今日小事的心情效果失败", exc_info=True)
 
     async def _process_deliveries(self, persona, now=None) -> list[dict]:
         try:
@@ -96,7 +121,7 @@ class LifeEventsMixin:
                 now or self._now(),
             )
         except Exception as exc:
-            logger.warning("[虚拟人生] 处理送货失败: %s", exc)
+            logger.warning("[模拟人生] 处理送货失败: %s", exc)
             return []
         if delivered:
             names = "、".join(
@@ -104,7 +129,7 @@ class LifeEventsMixin:
                 for order in delivered
             )
             logger.info(
-                "[虚拟人生] 送货到达 persona=%s items=%s",
+                "[模拟人生] 送货到达 persona=%s items=%s",
                 persona.id,
                 names,
             )
@@ -136,7 +161,7 @@ class LifeEventsMixin:
             )
             if float(result.get("amount") or 0) > 0:
                 logger.info(
-                    "[虚拟人生] 工作收入结算 persona=%s date=%s minutes=%s amount=%s",
+                    "[模拟人生] 工作收入结算 persona=%s date=%s minutes=%s amount=%s",
                     persona.id,
                     day.isoformat(),
                     result.get("minutes"),
@@ -146,7 +171,7 @@ class LifeEventsMixin:
             await self._maybe_queue_goal_wish(persona)
         except Exception as exc:
             logger.warning(
-                "[虚拟人生] 工作收入结算失败 persona=%s: %s", persona.id, exc
+                "[模拟人生] 工作收入结算失败 persona=%s: %s", persona.id, exc
             )
 
     async def _settle_living_costs(
@@ -175,7 +200,7 @@ class LifeEventsMixin:
             )
             if float(result.get("amount") or 0) > 0:
                 logger.info(
-                    "[虚拟人生] 生活开销结算 persona=%s date=%s amount=%s balance=%s",
+                    "[模拟人生] 生活开销结算 persona=%s date=%s amount=%s balance=%s",
                     persona.id,
                     day.isoformat(),
                     result.get("amount"),
@@ -183,7 +208,7 @@ class LifeEventsMixin:
                 )
         except Exception as exc:
             logger.warning(
-                "[虚拟人生] 生活开销结算失败 persona=%s: %s", persona.id, exc
+                "[模拟人生] 生活开销结算失败 persona=%s: %s", persona.id, exc
             )
 
     async def _write_yearly_diary(self, persona, now) -> None:
@@ -214,12 +239,12 @@ class LifeEventsMixin:
                 now=now,
             )
             logger.info(
-                "[虚拟人生] 已生成年记 persona=%s end=%s",
+                "[模拟人生] 已生成年记 persona=%s end=%s",
                 persona.id,
                 end_day.isoformat(),
             )
         except Exception as exc:
-            logger.warning("[虚拟人生] 生成年记失败: %s", exc)
+            logger.warning("[模拟人生] 生成年记失败: %s", exc)
 
     async def _write_monthly_diary(self, persona, now) -> None:
         if now.day != 1:
@@ -249,12 +274,12 @@ class LifeEventsMixin:
                 now=now,
             )
             logger.info(
-                "[虚拟人生] 已生成月记 persona=%s end=%s",
+                "[模拟人生] 已生成月记 persona=%s end=%s",
                 persona.id,
                 end_day.isoformat(),
             )
         except Exception as exc:
-            logger.warning("[虚拟人生] 生成月记失败: %s", exc)
+            logger.warning("[模拟人生] 生成月记失败: %s", exc)
 
     async def _write_weekly_diary(self, persona, now) -> None:
         if now.weekday() != 0:
@@ -285,12 +310,12 @@ class LifeEventsMixin:
                 now=now,
             )
             logger.info(
-                "[虚拟人生] 已生成周记 persona=%s end=%s",
+                "[模拟人生] 已生成周记 persona=%s end=%s",
                 persona.id,
                 end_day.isoformat(),
             )
         except Exception as exc:
-            logger.warning("[虚拟人生] 生成周记失败: %s", exc)
+            logger.warning("[模拟人生] 生成周记失败: %s", exc)
 
     async def _record_anniversary(self, persona, now) -> None:
         try:
@@ -315,12 +340,12 @@ class LifeEventsMixin:
                 now=now,
             )
             logger.info(
-                "[虚拟人生] 关系纪念日 persona=%s days=%s",
+                "[模拟人生] 关系纪念日 persona=%s days=%s",
                 persona.id,
                 days,
             )
         except Exception as exc:
-            logger.warning("[虚拟人生] 记录关系纪念日失败: %s", exc)
+            logger.warning("[模拟人生] 记录关系纪念日失败: %s", exc)
 
     @staticmethod
     def _diary_weather_text(plan) -> str:
@@ -376,6 +401,18 @@ class LifeEventsMixin:
             work_minutes = money.work_minutes(plan)
             books_read = []
             purchases = []
+            owned_books = [
+                book
+                for item in snapshot.get("possessions") or []
+                for book in [books.find_book(str(item.get("book_id") or item.get("name") or ""))]
+                if book is not None
+            ]
+            try:
+                read = books.advance_from_schedule(self.data_dir, persona.id, plan, owned_books)
+                if read:
+                    logger.info("[模拟人生] 按日程读书 《%s》 %s → %s 章", read["title"], read["from"], read["to"])
+            except Exception:
+                logger.debug("[模拟人生] 按日程推进读书失败", exc_info=True)
             for item in snapshot.get("possessions") or []:
                 book = books.find_book(
                     str(item.get("book_id") or item.get("name") or "")
@@ -425,24 +462,58 @@ class LifeEventsMixin:
                 persona.id,
                 day_text,
                 f"{day.month} 月 {day.day} 日",
-                "\n".join(lines),
+                await self._diary_in_her_words(persona, day, plan, lines, world_event),
                 source="auto",
                 now=self._now(),
             )
             logger.info(
-                "[虚拟人生] 已生成日记 persona=%s date=%s",
+                "[模拟人生] 已生成日记 persona=%s date=%s",
                 persona.id,
                 day_text,
             )
         except Exception as exc:
-            logger.warning("[虚拟人生] 生成日记失败 persona=%s: %s", persona.id, exc)
+            logger.warning("[模拟人生] 生成日记失败 persona=%s: %s", persona.id, exc)
+
+    async def _diary_in_her_words(self, persona, day, plan, facts: list[str], world_event) -> str:
+        """Her few sentences about the day above the facts; just the facts when that's off or fails."""
+        factual = "\n".join(facts)
+        if not (self.config.get("delivery_settings", {}) or {}).get("diary_voice_enable", True):
+            return factual
+        generator = getattr(self, "plan_generator", None)
+        if generator is None or not callable(getattr(generator, "complete", None)):
+            return factual
+        try:
+            memories = [
+                str(item.get("text") or "")
+                for item in life_memory.sync_day(self.data_dir, persona.id, day, plan)
+                if item.get("text") and item.get("kind") != "meal"
+            ]
+            meals = [str(item.get("text") or "") for item in life_memory.day_items(self.data_dir, persona.id, day) if item.get("kind") == "meal"]
+            prompt = diary_voice.prompt(
+                persona.prompt,
+                day,
+                plan,
+                memories + meals[:2],
+                str((world_event or {}).get("summary") or ""),
+                self._diary_weather_text(plan),
+            )
+            text = diary_voice.clean(
+                await generator.complete(prompt, diary_voice.SYSTEM_PROMPT, f"{diary_voice.SESSION_PREFIX}{persona.id}_{day.isoformat()}")
+            )
+        except Exception as exc:
+            logger.info("[模拟人生] 日记没能用她的口吻写，先记事实：%s", exc)
+            return factual
+        if not text:
+            return factual
+        kept = [line for line in facts[1:] if not line.startswith("今天的小事")]
+        return text + ("\n\n" + "\n".join(kept) if kept else "")
 
     async def _maybe_queue_goal_wish(self, persona) -> None:
         """When a savings goal is reached, queue a wish request for the master."""
         try:
             snapshot = money.snapshot(self.data_dir, persona.id, limit=1)
         except Exception:
-            logger.debug("[虚拟人生] _maybe_queue_goal_wish 出错，已忽略", exc_info=True)
+            logger.debug("[模拟人生] _maybe_queue_goal_wish 出错，已忽略", exc_info=True)
             return
         goal = snapshot.get("goal")
         if not goal or goal.get("fulfilled") or not goal.get("achieved"):
@@ -460,7 +531,7 @@ class LifeEventsMixin:
                 self.data_dir / "plans.json", persona.id
             )
         except Exception:
-            logger.debug("[虚拟人生] _maybe_queue_goal_wish 出错，已忽略", exc_info=True)
+            logger.debug("[模拟人生] _maybe_queue_goal_wish 出错，已忽略", exc_info=True)
             pending = []
         if any(str(action.get("kind") or "") == "wish" for action in pending):
             return
@@ -470,9 +541,9 @@ class LifeEventsMixin:
             view_state.queue_pending_action(
                 self.data_dir / "plans.json",
                 persona=persona.id,
-                label=f"实现月月的愿望：{goal.get('name')}",
+                label=f"实现{her_name.get()}的愿望：{goal.get('name')}",
                 source=(
-                    f"月月攒够了 {money.format_money(goal.get('target') or 0)} 元，"
+                    f"{her_name.get()}攒够了 {money.format_money(goal.get('target') or 0)} 元，"
                     f"想让你实现：{reason}"
                 ),
                 kind="wish",
@@ -482,12 +553,12 @@ class LifeEventsMixin:
             )
             money.mark_goal_requested(self.data_dir, persona.id, at=self._now())
             logger.info(
-                "[虚拟人生] 已生成愿望请求 persona=%s goal=%s",
+                "[模拟人生] 已生成愿望请求 persona=%s goal=%s",
                 persona.id,
                 goal.get("name"),
             )
         except Exception as exc:
-            logger.warning("[虚拟人生] 生成愿望请求失败: %s", exc)
+            logger.warning("[模拟人生] 生成愿望请求失败: %s", exc)
 
     def _wallet_text(self, persona_id: str, limit: int = 3) -> str:
         settings = self._money_settings()

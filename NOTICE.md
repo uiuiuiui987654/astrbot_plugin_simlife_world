@@ -14,7 +14,7 @@ Copyright (C) 2026 uiuiuiui8
 - 基于版本：v1.12.2（2026-08-14）
 - 许可证：GPL-3.0
 
-原项目的版权与许可声明保持不变。上游的更新历史原样保留在 [CHANGELOG.md](CHANGELOG.md) 末尾。
+原项目的版权与许可声明保持不变。上游的更新历史保留在 [docs/UPSTREAM_CHANGELOG.md](docs/UPSTREAM_CHANGELOG.md)。
 
 ## 相对上游 v1.12.2 的修改
 
@@ -22,7 +22,7 @@ Copyright (C) 2026 uiuiuiui8
 
 **改名与标识**
 
-- 插件标识改为 `astrbot_plugin_simlife_world`，显示名改为“模拟人生_世界”；保留对旧标识 `astrbot_plugin_virtual_life` 数据目录的兼容读取。
+- 插件标识改为 `astrbot_plugin_simlife_world`，显示名改为“模拟人生_世界”。v3.0.0 不再自动读取旧标识的数据目录；从旧标识升级需手动迁移，见 [升级说明](docs/RELEASE_V3.md)。
 
 **修改的上游文件**
 
@@ -41,3 +41,7 @@ Copyright (C) 2026 uiuiuiui8
 **测试**
 
 - `tests/` 中的其余测试文件来自上游，做了以下调整：包名改为本插件；按本插件行为修改断言（基础状态默认关闭、日程需通过现实性校验、主人睡眠检查）；节日测试在未安装 `holidays` / `lunar_python` 时跳过。
+
+## v3.0.0 发布候选补充（2026-11-16）
+
+新增生活记忆、主人习惯、群聊状态、生成人格及面板交互；完善对话时段、回复重写和历史同步，限定回复整理的消息范围。新增完整包构建和真实 AstrBot 隔离检查工具。具体内容见 [CHANGELOG.md](CHANGELOG.md) 的未发布部分。

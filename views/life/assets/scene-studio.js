@@ -21,7 +21,7 @@
   // Garage bays (room plan units, nose north): A1 jeep, A2 the family car, A3 sports car. Shared by plan + close-up.
   S.garageBays = [{x:90,type:'jeep',paint:'#6f7f5c',label:'吉普'},{x:220,type:'sedan',paint:'#eef2ef',label:'白色小车',home:true},{x:350,type:'sports',paint:'#c8423a',label:'跑车'}];
   S.garageOut = function(type){
-    var g=root.VirtualLifeGarage||{};
+    var g=root.SimLifeGarage||{};
     var carType=String(type||'');
     var carId=carType==='jeep'?'car_jeep':carType==='sports'?'car_sports':'car_white';
     var vehicles=g.vehicles||[];
@@ -181,7 +181,7 @@
       if(outdoor)b.push(text(r.x+67,r.y+21,r.name==='阳台'?'开放 · 遮檐':'开放 · 无顶',7,'#d5dec7'));
       if(op)b.push('<g class="plan-openings" pointer-events="none">'+planOpenings(r,op)+'</g>');
     });
-    b.push('<g pointer-events="none">'+text(34,PH-9,'VIRTUAL LIFE  /  '+floor+'F',8,'#d7caa9','letter-spacing="2"')+text(PW-185,PH-9,'光影随时间与天气变化',8,'#c0d1c5')+'</g>');
+    b.push('<g pointer-events="none">'+text(34,PH-9,'SIMLIFE WORLD  /  '+floor+'F',8,'#d7caa9','letter-spacing="2"')+text(PW-185,PH-9,'光影随时间与天气变化',8,'#c0d1c5')+'</g>');
     return b.join('');
   };
   // 1F garage plan: concrete slab, bay lines, roll-up doors on the street side, workbench / shelving, plan-view cars.

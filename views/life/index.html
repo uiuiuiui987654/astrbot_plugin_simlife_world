@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>模拟人生_世界 · 日常之间</title>
-  <link rel="stylesheet" href="./style.css?v=20261110-split1">
-  <link rel="stylesheet" href="assets/scene-studio.css?v=20261105-1">
+  <link rel="stylesheet" href="./style.css?v=20261112-type1">
+  <link rel="stylesheet" href="assets/scene-studio.css?v=20261112-type1">
 <script src="/api/plugin/page/bridge-sdk.js"></script>
   <script src="./transport.js?v=20261107-char32"></script>
-  <link rel="stylesheet" href="assets/life-polish.css?v=20261105-fridge2">
+  <link rel="stylesheet" href="assets/life-polish.css?v=20261112-type1">
   <link rel="stylesheet" href="assets/vehicle-art.css?v=20261108-garageroom">
-  <link rel="stylesheet" href="assets/ui-refinement.css?v=20261105-ui2">
-  <link rel="stylesheet" href="assets/bedroom-3d.css?v=20261107-garage1">
+  <link rel="stylesheet" href="assets/ui-refinement.css?v=20261116-persona4">
+  <link rel="stylesheet" href="assets/bedroom-3d.css?v=20261112-type1">
 </head>
 <body>
   <div class="app" id="app">
@@ -22,7 +22,7 @@
         </div>
         <div>
           <div class="name-row">
-            <span class="brand-kicker">VIRTUAL LIFE · 日常之间</span><h1 id="persona">模拟人生_世界</h1>
+            <span class="brand-kicker">SIMLIFE WORLD · 日常之间</span><h1 id="persona">模拟人生_世界</h1>
             <button type="button" id="persona-cycle" class="mini-btn hidden">切换</button>
           </div>
           <div class="meta" id="meta">正在读取模拟人生_世界数据...</div>
@@ -57,6 +57,11 @@
           <button type="button" class="ghost-btn" id="memory-toggle">🧠 记忆</button>
           <button type="button" class="ghost-btn" id="weekly-toggle">📊 周报</button>
           <button type="button" class="ghost-btn" id="system-toggle">⚙️ 系统</button>
+          <button type="button" class="ghost-btn" id="setup-toggle">🧭 使用向导</button>
+          <button type="button" class="ghost-btn" id="companion-toggle">💗 陪伴设置</button>
+          <!-- reached from elsewhere now: the header's "now" line, and the system page -->
+          <button type="button" class="ghost-btn" id="day-schedule-toggle">🗓️ 今日日程</button>
+          <button type="button" class="ghost-btn" id="integrations-open">🔗 插件联动</button>
         </div>
         <div class="pending-actions hidden" id="pending-actions"></div>
       </div>
@@ -117,6 +122,51 @@
       </div>
     </div>
 
+    <div class="shop-modal hidden" id="persona-modal" role="dialog" aria-modal="true" aria-labelledby="persona-title">
+      <div class="shop-panel persona-panel">
+        <div class="shop-head">
+          <div>
+            <h3 id="persona-title">生成人格</h3>
+            <small>写下你想要的样子，生成一份和这个插件配合好的人格设定</small>
+          </div>
+          <button type="button" class="mini-btn" id="persona-close" aria-label="关闭生成人格" title="关闭生成人格">×</button>
+        </div>
+        <div class="persona-body">
+          <form class="persona-form" id="persona-form" autocomplete="off">
+            <details class="persona-existing wide" id="persona-existing">
+              <summary>改写现有人格（可选）</summary>
+              <textarea name="existing" rows="6" maxlength="8000" placeholder="把现有人格整段贴进来，或点「读取当前人格」。会保留她的性格、说话方式和对人的态度，改成和这个插件配合好的格式；下面各项就成了补充要求，可以不填。"></textarea>
+              <button type="button" class="mini-btn" id="persona-load-current">读取当前人格</button>
+              <div class="persona-mode" role="radiogroup" aria-label="改写方式">
+                <label><input type="radio" name="mode" value="keep" checked> 保留原文：只删掉和插件冲突的句子，再补上插件需要的规则</label>
+                <label><input type="radio" name="mode" value="restructure"> 重新写成标准格式（可能丢掉一些细节）</label>
+              </div>
+            </details>            <label>名字<input name="name" maxlength="12" placeholder="例如：小雨" required></label>
+            <label>怎么称呼主人<input name="owner_title" maxlength="8" placeholder="例如：主人、老大、哥哥"></label>
+            <label class="wide">性格<textarea name="personality" rows="2" maxlength="300" placeholder="例如：嘴硬心软，爱吐槽，怕麻烦但很护短"></textarea></label>
+            <label class="wide">说话方式<textarea name="speech" rows="2" maxlength="300" placeholder="例如：短句，爱用反问，不撒娇，偶尔冒一句方言"></textarea></label>
+            <label class="wide">对主人<textarea name="to_owner" rows="2" maxlength="300" placeholder="例如：嘴上嫌弃，事情一定认真办；会记得他的作息"></textarea></label>
+            <label class="wide">对群里其他人<textarea name="to_outsiders" rows="2" maxlength="300" placeholder="例如：冷淡，爱答不理；有人挑衅就毒舌回去"></textarea></label>
+            <label class="wide">外形和穿着偏好<textarea name="looks" rows="2" maxlength="300" placeholder="例如：黑色短发，琥珀色眼睛，喜欢宽松卫衣"></textarea></label>
+            <label class="wide">其他要求<textarea name="extra" rows="2" maxlength="500" placeholder="例如：喜欢画画和猫，不喜欢别人叫她宝宝"></textarea></label>
+          </form>
+          <div class="persona-actions">
+            <button type="button" class="mini-btn primary" id="persona-generate">生成</button>
+            <span class="persona-status" id="persona-status" role="status"></span>
+          </div>
+          <div class="persona-result hidden" id="persona-result-box">
+            <textarea id="persona-result" rows="14" aria-label="生成的人格，可以直接修改"></textarea>
+            <div class="persona-removed hidden" id="persona-removed"></div>
+            <div class="persona-actions">
+              <button type="button" class="mini-btn" id="persona-copy">复制</button>
+              <label class="persona-save-id">人格 ID<input id="persona-id" maxlength="40"></label>
+              <button type="button" class="mini-btn" id="persona-save">存为 AstrBot 新人格</button>
+            </div>
+            <small class="persona-hint">存成新人格后，到 AstrBot 的人格设置或对话里切换过去才会生效；不会覆盖已有的人格。</small>
+          </div>
+        </div>
+      </div>
+    </div>
     <div class="shop-modal hidden" id="health-modal" role="dialog" aria-modal="true" aria-labelledby="health-title">
       <div class="shop-panel health-panel">
         <div class="shop-head">
@@ -153,15 +203,16 @@
         <button type="button" class="mini-btn" id="function-close" aria-label="关闭功能菜单" title="关闭功能菜单">×</button>
       </div>
       <div class="function-group">
-        <h4>日常</h4>
+        <h4>她的生活</h4>
         <div class="function-grid">
-          <button type="button" data-menu-target="camera-toggle">📷 拍照</button>
           <button type="button" data-menu-target="inventory-toggle">🎒 物品</button>
           <button type="button" data-menu-target="shop-toggle">🛍️ 商店</button>
           <button type="button" data-menu-target="wallet-toggle">💰 钱包</button>
-          <button type="button" data-menu-target="garage-toggle">🚗 车库</button>
           <button type="button" data-menu-target="items-toggle">🛋️ 家具</button>
           <button type="button" data-menu-target="fridge-toggle">🧊 冰箱</button>
+          <button type="button" data-menu-target="garage-toggle">🚗 车库</button>
+          <button type="button" data-menu-target="camera-toggle">📷 拍照</button>
+          <button type="button" id="outfit-open">👗 穿搭</button>
         </div>
       </div>
       <div class="function-group">
@@ -170,37 +221,26 @@
           <button type="button" data-menu-target="diary-toggle">📔 日记</button>
           <button type="button" data-menu-target="memory-toggle">🧠 记忆</button>
           <button type="button" data-menu-target="weekly-toggle">📊 周报</button>
+          <button type="button" data-menu-target="affection-pill">💗 关系</button>
           <button type="button" id="trips-open">✈️ 旅行</button>
-          <button type="button" id="outfit-open">👗 穿搭</button>
           <button type="button" id="health-open">❤️ 健康</button>
           <button type="button" id="activity-open">🌱 动态</button>
+        </div>
+      </div>
+      <div class="function-group">
+        <h4>设置</h4>
+        <div class="function-grid">
+          <button type="button" data-menu-target="companion-toggle">💗 陪伴设置</button>
+          <button type="button" id="persona-open">🪪 生成人格</button>
           <button type="button" data-menu-target="system-toggle">⚙️ 系统</button>
-        </div>
-      </div>
-      <div class="function-group">
-        <h4>互动</h4>
-        <div class="function-grid">
-          <button type="button" data-menu-target="affection-pill">💗 关系</button>
-          <button type="button" id="day-schedule-toggle">🗓️ 今日日程</button>
-          <button type="button" data-menu-target="anim-toggle">🎞️ 动画</button>
-          <button type="button" data-menu-target="render-toggle">🧊 画面 3D/2D</button>
-        </div>
-      </div>
-      <div class="function-group">
-        <h4>联动</h4>
-        <div class="function-grid">
-          <button type="button" id="integrations-open">🔗 插件联动</button>
         </div>
       </div>
     </div>
 
-<nav class="life-shortcuts" aria-label="日常快捷功能">
-<button type="button" data-menu-target="items-toggle"><span class="shortcut-icon" data-life-icon="sofa"></span><span>家具<small>布置与互动</small></span></button>
-<button type="button" data-menu-target="fridge-toggle"><span class="shortcut-icon" data-life-icon="fridge"></span><span>厨房<small>今天吃什么</small></span></button>
-<button type="button" data-menu-target="inventory-toggle"><span class="shortcut-icon" data-life-icon="book"></span><span>我的物品<small>收藏日常</small></span></button>
-<button type="button" data-menu-target="shop-toggle"><span class="shortcut-icon" data-life-icon="plants"></span><span>生活商店<small>发现新喜欢</small></span></button>
-<button type="button" data-menu-target="diary-toggle"><span class="shortcut-icon" data-life-icon="camera"></span><span>生活记录<small>留住小瞬间</small></span></button>
-</nav>
+    <div class="upgrade-notice" id="upgrade-notice" hidden>
+      <div class="upgrade-notice-text" id="upgrade-notice-text"></div>
+      <button type="button" id="upgrade-notice-close" aria-label="知道了">知道了</button>
+    </div>
     <main class="layout">
       <section class="card home-card">
         <div class="card-head">
@@ -381,9 +421,9 @@
             <button class="mini-btn" id="talk-send" type="button">说</button>
           </div>
           <div class="talk-reply hidden" id="talk-reply"></div>
-          <div class="scene-picker hidden" id="scene-picker">
+          <div class="scene-picker collapsed hidden" id="scene-picker">
             <div class="picker-head">
-              <span>外部场景</span>
+              <button type="button" class="mini-btn" id="scene-picker-toggle" aria-expanded="false">看看别处 ▾</button>
               <button type="button" class="mini-btn" id="follow-btn">跟随日程</button>
             </div>
             <div class="chips" id="scene-chips"></div>
@@ -598,6 +638,7 @@
           <div class="system-actions">
             <button type="button" class="mini-btn" id="system-refresh">重新检查</button>
             <button type="button" class="mini-btn" id="system-backup">备份数据</button>
+            <button type="button" class="mini-btn" id="system-backup-safe" title="隐藏聊天会话标识，去掉只属于本机的文件，适合附在 issue 里">脱敏导出</button>
             <button type="button" class="mini-btn" id="system-restore">恢复数据</button>
             <button type="button" class="mini-btn" id="system-export">导出诊断</button>
             <button type="button" class="mini-btn" id="system-reset-prefs">重置偏好</button>
@@ -606,6 +647,36 @@
           <input type="file" id="backup-file" class="hidden" accept=".json,application/json">
         </div>
         <div class="system-body" id="system-body"></div>
+      </div>
+    </div>
+
+    <div class="shop-modal hidden" id="setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+      <div class="shop-panel setup-panel">
+        <div class="shop-head">
+          <div>
+            <h3 id="setup-title">使用向导</h3>
+            <small>三步设置好：选打扰程度、确认聊天、试发一条</small>
+          </div>
+          <div class="system-actions">
+            <button type="button" class="mini-btn" id="setup-close" aria-label="关闭使用向导">×</button>
+          </div>
+        </div>
+        <div class="system-body" id="setup-body"></div>
+      </div>
+    </div>
+
+    <div class="shop-modal hidden" id="companion-modal" role="dialog" aria-modal="true" aria-labelledby="companion-title">
+      <div class="shop-panel setup-panel">
+        <div class="shop-head">
+          <div>
+            <h3 id="companion-title">陪伴设置</h3>
+            <small>她会留意、记住、主动做的事；关掉的不会再记，也不会再提</small>
+          </div>
+          <div class="system-actions">
+            <button type="button" class="mini-btn" id="companion-close" aria-label="关闭陪伴设置">×</button>
+          </div>
+        </div>
+        <div class="system-body" id="companion-body"></div>
       </div>
     </div>
 
@@ -934,7 +1005,7 @@
       </div>
       <div class="integration-list" id="integration-list"></div>
       <div class="integration-foot">
-        <span>这里集中展示 AstrBot 插件与虚拟人生的接入状态；具体插件页可在 AstrBot 插件管理中打开。</span>
+        <span>这里集中展示 AstrBot 插件与模拟人生的接入状态；具体插件页可在 AstrBot 插件管理中打开。</span>
       </div>
     </div>
   </div>
@@ -949,7 +1020,7 @@
   <script src="assets/furniture-finish.js?v=20261106-home2"></script>
   <script src="assets/goods-size.js?v=20261108-size3"></script>
   <script src="assets/room-perspective.js?v=20261109-noseout1"></script>
-  <script src="assets/scene-studio.js?v=20261109-stairdown1"></script>
+  <script src="assets/scene-studio.js?v=20261111-rename2"></script>
   <script src="assets/room-controls.js?v=20261105-1"></script>
   <script src="assets/destination-interiors.js?v=20261106-places3"></script>
   <script src="assets/garage-destinations.js?v=20261106-places1"></script>
@@ -957,12 +1028,12 @@
   <script src="assets/product-art-extra.js?v=20261107-goods2"></script>
   <script src="assets/furniture-icons.js?v=20261107-icons1"></script>
   <script src="assets/item-artwork.js?v=20261109-stairicon2"></script>
-  <script type="text/x-lazy-3d" data-src="assets/room-3d-models.js?v=20261110-split1"></script>
+  <script type="text/x-lazy-3d" data-src="assets/room-3d-models.js?v=20261111-rename2"></script>
   <script type="text/x-lazy-3d" data-src="assets/room-3d-atmosphere.js?v=20261107-3d13"></script>
-  <script type="text/x-lazy-3d" data-src="assets/room-3d-outdoor.js?v=20261109-garagedoor1"></script>
-  <script type="text/x-lazy-3d" data-src="assets/destination-3d.js?v=20261110-split1"></script>
-  <script type="text/x-lazy-3d" data-src="assets/bedroom-3d.js?v=20261109-stairs1"></script>
-  <script src="./app.js?v=20261110-perf1"></script>
+  <script type="text/x-lazy-3d" data-group="world" data-src="assets/room-3d-outdoor.js?v=20261109-garagedoor1"></script>
+  <script type="text/x-lazy-3d" data-group="world" data-src="assets/destination-3d.js?v=20261110-split1"></script>
+  <script type="text/x-lazy-3d" data-src="assets/bedroom-3d.js?v=20261110-quality1"></script>
+  <script src="./app.js?v=20261116-persona3"></script>
 </body>
 </html>
 

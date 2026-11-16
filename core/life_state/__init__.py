@@ -1,4 +1,4 @@
-"""A small physiological layer for the virtual life simulation.
+"""A small physiological layer for the life simulation.
 
 The schedule already knows *what* the character is doing.  This module adds a
 consistent, deterministic answer to *how she feels*: energy, fullness (饱腹),

@@ -1,4 +1,4 @@
-"""Deterministic wardrobe shared by the observer and virtual-life AI.
+"""Deterministic wardrobe shared by the observer and the chat model.
 
 Clothing follows the actual activity and dressing transitions. The bundled
 appearance assets do not define a personality, biography or conversation history.

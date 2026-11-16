@@ -120,7 +120,7 @@
       }
     }
     if (fromGift) {
-      showToast(speech ? ('月月：' + speech.slice(0, 80)) : '月月接过了你递过去的东西');
+      showToast(speech ? ((herName() + '：') + speech.slice(0, 80)) : (herName() + '接过了你递过去的东西'));
     }
     // 对话框里只保留「菜品 + 回复」，食材、做法、库存变化都不再展示。
     var parts = [];

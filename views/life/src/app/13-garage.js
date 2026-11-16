@@ -84,7 +84,7 @@
     if (isOut) {
       var percent = trip && trip.started_at ? garageTripPercent(trip) : 0;
       html += '<div class="garage-trip"><h4>正在路上</h4><p><b>' +
-        escapeHtml(trip.driver === 'master' ? '主人开车' : '月月载你') + '</b> · ' +
+        escapeHtml(trip.driver === 'master' ? '主人开车' : (herName() + '载你')) + '</b> · ' +
         escapeHtml(trip.destination || '') + '</p><small>出发 ' +
         escapeHtml(garageTime(trip.started_at)) + ' · 预计 ' +
         escapeHtml(garageTime(trip.eta)) + ' 回来 · ' +
@@ -279,7 +279,7 @@
   function garage3dMarkup(isOut, vehicle, fuel) {
     var art = document.querySelector('#garage-room .garage-room-art');
     var fallback = art ? '<div class="garage-3d-fallback">' + art.outerHTML.replace(/ id="[^"]*"/g, '') + '</div>' : '';
-    if (!use3D() || !window.Room3D || !Room3D.destinationMarkup || !Room3D.supportsDestination('garage', 'indoor')) return fallback;
+    if (!use3DWorld() || !window.Room3D || !Room3D.destinationMarkup || !Room3D.supportsDestination('garage', 'indoor')) return fallback;
     var status = isOut ? '车不在' : ((vehicle.name || '白色小车') + ' · 油量 ' + fuel + '%');
     var labelHtml = '<div class="scene-label">1F · 车库<small>' + escapeHtml(status) + '</small></div>';
     var mode = (isOut ? 'out' : 'parked') + (vehicle.plate ? '|' + String(vehicle.plate).replace(/\|/g, '') : '');
@@ -313,7 +313,7 @@
       refuelButton + '</div></div>' +
       '<div class="garage-destination-preview" id="garage-destination-preview"></div>';
     if (isOut && trip) {
-      var driver = trip.driver === 'master' ? '主人开车' : '月月载你';
+      var driver = trip.driver === 'master' ? '主人开车' : (herName() + '载你');
       var tripPercent = garageTripPercent(trip);
       html += '<div class="garage-trip"><h4>正在路上</h4>' +
         '<p><b>' + escapeHtml(driver) + '</b> · ' +

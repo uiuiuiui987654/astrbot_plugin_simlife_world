@@ -111,6 +111,25 @@ def balance(data_dir: Path, persona: str) -> float:
         return round(float(wallet.get("balance") or 0.0), 2)
 
 
+def budget_note(balance_value: float, daily_cost: float, currency: str = "元") -> str:
+    """How money should shape the day being planned; ``""`` when she has enough.
+
+    The schedule never saw her wallet, so with 0 or less she still ate out and went shopping.
+    """
+    daily = max(1.0, float(daily_cost or 0))
+    if balance_value >= daily * 5:
+        return ""
+    if balance_value < 0:
+        return (
+            f"【手头很紧】她现在欠着 {format_money(abs(balance_value))} {currency}。今天三餐尽量在家用冰箱里的东西做，"
+            "不下馆子、不点外卖、不买非必需的东西，出门能走路就走路；心情可能因为钱有点发愁，可以想办法赚点（接单、兼职）。"
+        )
+    return (
+        f"【钱不多了】她手里只剩 {format_money(balance_value)} {currency}，大概只够几天的饭钱。今天尽量在家做饭、"
+        "少外食，不买可有可无的东西。"
+    )
+
+
 def possessions(data_dir: Path, persona: str) -> list[dict[str, Any]]:
     """Return every stored possession (including placed ones)."""
     with _LOCK:
@@ -542,7 +561,7 @@ def fulfill_goal(
         if target <= 0 or balance_value < target:
             return {
                 "ok": False,
-                "error": "月月还没攒够钱",
+                "error": "她还没攒够钱",
                 "balance": balance_value,
                 "target": target,
             }

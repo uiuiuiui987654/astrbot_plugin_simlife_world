@@ -1,6 +1,6 @@
 """Group-chat privacy filtering and reply humanizing.
 
-Mixin for ProactiveVirtualDailyPlugin; split out of main.py without behaviour changes.
+Mixin for SimLifeWorldPlugin; split out of main.py without behaviour changes.
 """
 
 from __future__ import annotations
@@ -16,12 +16,15 @@ from astrbot.core.provider.entities import ProviderRequest
 from .. import (
     camera_events,
     camera_photo,
+    life_memory,
+    world_events,
 )
 from ..models import (
     DailyPlan,
 )
 from .common import (
     GROUP_OUTPUT_TERMS,
+    GROUP_SELF_TERMS,
     GROUP_PRIVACY_RULE,
     GROUP_PRIVACY_TERMS,
     _group_message_text,
@@ -30,6 +33,38 @@ from .common import (
 
 
 class GroupChatMixin:
+    def _group_topic(self, persona_id: str, now: datetime, said: list[str]) -> str:
+        """Something that really happened to her today, small enough to toss into a group chat.
+
+        Without one the model had nothing to say and wrote "群里安静得跟断网了似的" again and
+        again. Locations are cut off ("骑单车去美术馆时，" goes), and anything she already said
+        in this group is skipped. ``""`` means she has nothing to share.
+        """
+        candidates: list[str] = []
+        try:
+            event = world_events.recent(self.data_dir, persona_id, now.date().isoformat())
+            if event and event.get("summary"):
+                candidates.append(str(event["summary"]))
+            for item in life_memory.day_items(self.data_dir, persona_id, now.date()):
+                if item.get("kind") != "encounter" or str(item.get("time") or "99:99") > now.strftime("%H:%M"):
+                    continue
+                candidates.append(str(item.get("text") or "").split("时，", 1)[-1])
+        except Exception:
+            logger.debug("[模拟人生] 读取群聊话题失败", exc_info=True)
+            return ""
+        told = life_memory.shared_keys(self.data_dir, persona_id, now.date())
+        fresh = [
+            text for text in candidates
+            if text and self.group_topic_key(text) not in told and not self.interactions.is_repetitive(text, said)
+        ]
+        if not fresh:
+            return ""
+        return fresh[(now.hour + now.toordinal()) % len(fresh)]
+
+    @staticmethod
+    def group_topic_key(topic: str) -> str:
+        return "group:" + str(topic)[:40]
+
     def _group_life_context(self, plan: DailyPlan, now: datetime) -> str:
         """群聊只暴露生理与心情，不带日程、地点、穿搭和家具。"""
         needs = self._life_needs(plan, now)
@@ -90,14 +125,14 @@ class GroupChatMixin:
             if plan is not None:
                 terms.update(_group_plan_terms(plan))
             if event is not None:
-                event.set_extra("virtual_life_group_terms", terms)
+                event.set_extra("simlife_group_terms", terms)
             prompt = str(getattr(req, "system_prompt", "") or "")
             if GROUP_PRIVACY_RULE not in prompt:
                 req.system_prompt = (prompt + "\n\n" + GROUP_PRIVACY_RULE).strip()
             tool_set = getattr(req, "func_tool", None)
             if tool_set is not None:
                 for name in (
-                    "get_virtual_daily_schedule",
+                    "get_daily_schedule",
                     "get_long_term_timeline",
                     "add_schedule_requirement",
                     "request_money",
@@ -117,7 +152,7 @@ class GroupChatMixin:
                     try:
                         tool_set.remove_tool(name)
                     except Exception:
-                        logger.debug("[虚拟人生] _sanitize_group_request 出错，已忽略", exc_info=True)
+                        logger.debug("[模拟人生] _sanitize_group_request 出错，已忽略", exc_info=True)
             contexts = getattr(req, "contexts", None)
             if isinstance(contexts, list):
                 for message in contexts:
@@ -129,7 +164,7 @@ class GroupChatMixin:
                     if any(term in text for term in terms):
                         message["content"] = "（群聊中已省略旧内容）"
         except Exception as exc:
-            logger.debug("[虚拟人生] 群聊请求隔离失败: %s", exc)
+            logger.debug("[模拟人生] 群聊请求隔离失败: %s", exc)
 
     @staticmethod
     def _filter_group_recap(text: str) -> str:
@@ -141,17 +176,39 @@ class GroupChatMixin:
         return "\n".join(lines).strip()
 
     @staticmethod
-    def _filter_group_reply(text: str, extra_terms=None) -> str:
-        terms = set(GROUP_OUTPUT_TERMS)
+    def _filter_group_reply(text: str, extra_terms=None, user_text: str = "") -> str:
+        terms = set(GROUP_OUTPUT_TERMS) - GROUP_SELF_TERMS
         if extra_terms:
             terms.update(str(term) for term in extra_terms if str(term).strip())
-        parts = re.split(r"(?<=[。！？!?；;\n])", str(text or ""))
-        kept = [
-            part
-            for part in parts
-            if part.strip() and not any(term in part for term in terms)
-        ]
-        cleaned = "".join(kept).strip()
+        said = str(user_text or "")
+
+        def private(part: str) -> bool:
+            if any(term in part for term in terms):
+                return True
+            found = [term for term in GROUP_SELF_TERMS if term in part]
+            if not found:
+                return False
+            # rooms, work and coming home are only private when they are hers: "你到公司了？先喝口水"
+            # and an answer to "下班了" ("下班了就赶紧回家吃饭") are about the other person
+            if "我" in part:
+                return True
+            if any(word in part for word in ("你", "他", "她", "你们")):
+                return False
+            # no one named: private unless the other person brought the same thing up
+            return not any(term in said for term in found)
+
+        # clause by clause: dropping whole sentences once turned an answer to "你最近在画什么"
+        # into a bare "你问？"
+        parts = re.split(r"(?<=[，,。！？!?；;\n])", str(text or ""))
+        kept = [part for part in parts if part.strip() and not private(part)]
+        cleaned = "".join(kept).strip().rstrip("，,；;")
+        left = len(re.findall(r"[\u4e00-\u9fff]", cleaned))
+        before = len(re.findall(r"[\u4e00-\u9fff]", str(text or "")))
+        if left < before and left < 10 and left * 2 < before:
+            # what's left no longer answers anything: "你今天穿的什么" → "耳鳍和尾巴都跟着。"
+            return "这个就不在群里说了。"
+        if cleaned and cleaned[-1] not in "。！？!?…~～" and cleaned != str(text or "").strip():
+            cleaned += "。"
         return cleaned if cleaned else "……"
 
     @staticmethod
@@ -189,6 +246,10 @@ class GroupChatMixin:
         cleaned = re.sub(r"[ \t]+(?=[。！？!?，,；;：:])", "", cleaned)
         cleaned = re.sub(r"(?<=[。！？!?，,；;：:])[ \t]+", "", cleaned)
         cleaned = re.sub(r"\n{2,}", "\n", cleaned)
+        cleaned = cls._strip_speaker_label(cleaned)
+        from ..reply_rhythm import drop_stage_directions
+
+        cleaned = drop_stage_directions(cleaned)
         cleaned = "\n".join(
             line.strip() for line in cleaned.splitlines() if line.strip()
         ).strip()
@@ -202,6 +263,16 @@ class GroupChatMixin:
 
     @classmethod
     def _trim_chat_flow(cls, text: str, user_text: str = "") -> str:
+        return cls._trim_chat_flow_impl(text, user_text)
+
+    @staticmethod
+    def _strip_speaker_label(text: str) -> str:
+        from ..reply_rhythm import strip_speaker_label
+
+        return strip_speaker_label(text)
+
+    @classmethod
+    def _trim_chat_flow_impl(cls, text: str, user_text: str = "") -> str:
         """Cap private-chat replies without cutting commitments or key facts."""
         cleaned = str(text or "").strip()
         if not cleaned:
@@ -264,7 +335,7 @@ class GroupChatMixin:
         try:
             persona = await self.personas.resolve(event.unified_msg_origin)
         except Exception:
-            logger.debug("[虚拟人生] _inject_group_life_state 出错，已忽略", exc_info=True)
+            logger.debug("[模拟人生] _inject_group_life_state 出错，已忽略", exc_info=True)
             return
         now = self._now()
         plan = self.storage.get_plan(now.date().isoformat(), persona.id)
@@ -275,14 +346,14 @@ class GroupChatMixin:
         if not text:
             return
         req.extra_user_content_parts.append(TextPart(text=text).mark_as_temp())
-        logger.info("[虚拟人生] 群聊仅注入生理心情 umo=%s", event.unified_msg_origin)
+        logger.info("[模拟人生] 群聊仅注入生理心情 umo=%s", event.unified_msg_origin)
 
     async def _camera_awareness_context(self, event: AstrMessageEvent) -> str:
         """Tell the character about recent observer-window photos on the next turn."""
         try:
             message_text = str(event.get_message_str() or "").strip()
         except Exception:
-            logger.debug("[虚拟人生] _camera_awareness_context 出错，已忽略", exc_info=True)
+            logger.debug("[模拟人生] _camera_awareness_context 出错，已忽略", exc_info=True)
             message_text = ""
         if not message_text or message_text.startswith(("/", "／")):
             return ""
@@ -292,7 +363,7 @@ class GroupChatMixin:
                 self.data_dir, persona.id, now=self._now(), limit=2
             )
         except Exception:
-            logger.debug("[虚拟人生] _camera_awareness_context 出错，已忽略", exc_info=True)
+            logger.debug("[模拟人生] _camera_awareness_context 出错，已忽略", exc_info=True)
             return ""
         if not events:
             return ""
@@ -313,7 +384,7 @@ class GroupChatMixin:
             "要能自然接上；不要说自己没看见、不知道被拍，也不要主动复述这段提示。"
         )
         logger.info(
-            "[虚拟人生] 注入拍照感知 persona=%s 数量=%s",
+            "[模拟人生] 注入拍照感知 persona=%s 数量=%s",
             persona.id,
             len(events),
         )

@@ -1,0 +1,626 @@
+{
+  "schema_version": 3,
+  "plans": {
+    "2026-11-10::小雨": {
+      "date": "2026-11-10",
+      "persona_id": "小雨",
+      "theme": "宅家日",
+      "mood": "慵懒",
+      "outfit": {
+        "summary": "舒服的日常打扮",
+        "items": [
+          {
+            "category": "hairstyle",
+            "name": "低马尾",
+            "details": ""
+          },
+          {
+            "category": "underwear",
+            "name": "棉质内衣",
+            "details": ""
+          },
+          {
+            "category": "underpants",
+            "name": "棉质内裤",
+            "details": ""
+          },
+          {
+            "category": "top",
+            "name": "白色T恤",
+            "details": ""
+          },
+          {
+            "category": "bottom",
+            "name": "牛仔裤",
+            "details": ""
+          },
+          {
+            "category": "shoes",
+            "name": "帆布鞋",
+            "details": ""
+          }
+        ],
+        "style": "温柔淑女风"
+      },
+      "timeline": [
+        {
+          "id": "sleep",
+          "start": "00:00",
+          "end": "07:30",
+          "activity": "睡觉",
+          "location": "家",
+          "state": "sleep",
+          "availability": "blocked",
+          "participant_ids": []
+        },
+        {
+          "id": "breakfast",
+          "start": "07:30",
+          "end": "08:00",
+          "activity": "吃早饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "morning",
+          "start": "08:00",
+          "end": "12:00",
+          "activity": "整理房间",
+          "location": "家",
+          "state": "focus",
+          "availability": "low",
+          "participant_ids": []
+        },
+        {
+          "id": "lunch",
+          "start": "12:00",
+          "end": "13:00",
+          "activity": "吃午饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "nap",
+          "start": "13:00",
+          "end": "14:00",
+          "activity": "午休放空",
+          "location": "家",
+          "state": "available",
+          "availability": "low",
+          "participant_ids": []
+        },
+        {
+          "id": "afternoon",
+          "start": "14:00",
+          "end": "18:00",
+          "activity": "写日记",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "dinner",
+          "start": "18:00",
+          "end": "19:00",
+          "activity": "吃晚饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "evening",
+          "start": "19:00",
+          "end": "23:00",
+          "activity": "看书",
+          "location": "家",
+          "state": "available",
+          "availability": "high",
+          "participant_ids": []
+        },
+        {
+          "id": "night",
+          "start": "23:00",
+          "end": "24:00",
+          "activity": "睡觉",
+          "location": "家",
+          "state": "sleep",
+          "availability": "blocked",
+          "participant_ids": []
+        }
+      ],
+      "proactive_windows": [
+        {
+          "id": "hi",
+          "at": "20:00",
+          "intent": "分享今天的小事",
+          "audience": "both",
+          "source_item_id": "evening"
+        }
+      ],
+      "status": "ok",
+      "revision": "6ac881bfc8b7",
+      "weather": {
+        "condition": "晴朗",
+        "temperature_low": 16,
+        "temperature_high": 26,
+        "description": "阳光充足，适合外出"
+      },
+      "budget_bonus": {
+        "private": 1,
+        "group": 0
+      }
+    },
+    "2026-11-11::小雨": {
+      "date": "2026-11-11",
+      "persona_id": "小雨",
+      "theme": "宅家日",
+      "mood": "随性",
+      "outfit": {
+        "summary": "舒服的日常打扮",
+        "items": [
+          {
+            "category": "hairstyle",
+            "name": "低马尾",
+            "details": ""
+          },
+          {
+            "category": "underwear",
+            "name": "棉质内衣",
+            "details": ""
+          },
+          {
+            "category": "underpants",
+            "name": "棉质内裤",
+            "details": ""
+          },
+          {
+            "category": "top",
+            "name": "白色T恤",
+            "details": ""
+          },
+          {
+            "category": "bottom",
+            "name": "牛仔裤",
+            "details": ""
+          },
+          {
+            "category": "shoes",
+            "name": "帆布鞋",
+            "details": ""
+          }
+        ],
+        "style": "极简都市风"
+      },
+      "timeline": [
+        {
+          "id": "sleep",
+          "start": "00:00",
+          "end": "07:30",
+          "activity": "睡觉",
+          "location": "家",
+          "state": "sleep",
+          "availability": "blocked",
+          "participant_ids": []
+        },
+        {
+          "id": "breakfast",
+          "start": "07:30",
+          "end": "08:00",
+          "activity": "吃早饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "morning",
+          "start": "08:00",
+          "end": "12:00",
+          "activity": "写日记",
+          "location": "家",
+          "state": "focus",
+          "availability": "low",
+          "participant_ids": []
+        },
+        {
+          "id": "lunch",
+          "start": "12:00",
+          "end": "13:00",
+          "activity": "吃午饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "nap",
+          "start": "13:00",
+          "end": "14:00",
+          "activity": "午休放空",
+          "location": "家",
+          "state": "available",
+          "availability": "low",
+          "participant_ids": []
+        },
+        {
+          "id": "afternoon",
+          "start": "14:00",
+          "end": "18:00",
+          "activity": "学做甜点",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "dinner",
+          "start": "18:00",
+          "end": "19:00",
+          "activity": "吃晚饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "evening",
+          "start": "19:00",
+          "end": "23:00",
+          "activity": "画速写",
+          "location": "家",
+          "state": "available",
+          "availability": "high",
+          "participant_ids": []
+        },
+        {
+          "id": "night",
+          "start": "23:00",
+          "end": "24:00",
+          "activity": "睡觉",
+          "location": "家",
+          "state": "sleep",
+          "availability": "blocked",
+          "participant_ids": []
+        }
+      ],
+      "proactive_windows": [
+        {
+          "id": "hi",
+          "at": "20:00",
+          "intent": "分享今天的小事",
+          "audience": "both",
+          "source_item_id": "evening"
+        }
+      ],
+      "status": "ok",
+      "revision": "7fb1450533a7",
+      "weather": {
+        "condition": "凉爽",
+        "temperature_low": 14,
+        "temperature_high": 24,
+        "description": "天气凉爽，体感舒适"
+      },
+      "budget_bonus": {
+        "private": 1,
+        "group": 0
+      }
+    },
+    "2026-11-12::小雨": {
+      "date": "2026-11-12",
+      "persona_id": "小雨",
+      "theme": "运动日",
+      "mood": "慵懒",
+      "outfit": {
+        "summary": "舒服的日常打扮",
+        "items": [
+          {
+            "category": "hairstyle",
+            "name": "低马尾",
+            "details": ""
+          },
+          {
+            "category": "underwear",
+            "name": "棉质内衣",
+            "details": ""
+          },
+          {
+            "category": "underpants",
+            "name": "棉质内裤",
+            "details": ""
+          },
+          {
+            "category": "top",
+            "name": "白色T恤",
+            "details": ""
+          },
+          {
+            "category": "bottom",
+            "name": "牛仔裤",
+            "details": ""
+          },
+          {
+            "category": "shoes",
+            "name": "帆布鞋",
+            "details": ""
+          }
+        ],
+        "style": "极简都市风"
+      },
+      "timeline": [
+        {
+          "id": "sleep",
+          "start": "00:00",
+          "end": "07:30",
+          "activity": "睡觉",
+          "location": "家",
+          "state": "sleep",
+          "availability": "blocked",
+          "participant_ids": []
+        },
+        {
+          "id": "breakfast",
+          "start": "07:30",
+          "end": "08:00",
+          "activity": "吃早饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "morning",
+          "start": "08:00",
+          "end": "12:00",
+          "activity": "写日记",
+          "location": "家",
+          "state": "focus",
+          "availability": "low",
+          "participant_ids": []
+        },
+        {
+          "id": "lunch",
+          "start": "12:00",
+          "end": "13:00",
+          "activity": "吃午饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "nap",
+          "start": "13:00",
+          "end": "14:00",
+          "activity": "午休放空",
+          "location": "家",
+          "state": "available",
+          "availability": "low",
+          "participant_ids": []
+        },
+        {
+          "id": "afternoon",
+          "start": "14:00",
+          "end": "18:00",
+          "activity": "看书",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "dinner",
+          "start": "18:00",
+          "end": "19:00",
+          "activity": "吃晚饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "evening",
+          "start": "19:00",
+          "end": "23:00",
+          "activity": "做饭",
+          "location": "家",
+          "state": "available",
+          "availability": "high",
+          "participant_ids": []
+        },
+        {
+          "id": "night",
+          "start": "23:00",
+          "end": "24:00",
+          "activity": "睡觉",
+          "location": "家",
+          "state": "sleep",
+          "availability": "blocked",
+          "participant_ids": []
+        }
+      ],
+      "proactive_windows": [
+        {
+          "id": "hi",
+          "at": "20:00",
+          "intent": "分享今天的小事",
+          "audience": "both",
+          "source_item_id": "evening"
+        }
+      ],
+      "status": "ok",
+      "revision": "509857b187c7",
+      "weather": {
+        "condition": "多云",
+        "temperature_low": 15,
+        "temperature_high": 24,
+        "description": "云量较多，光线柔和"
+      },
+      "budget_bonus": {
+        "private": 1,
+        "group": 0
+      }
+    },
+    "2026-11-13::小雨": {
+      "date": "2026-11-13",
+      "persona_id": "小雨",
+      "theme": "运动日",
+      "mood": "俏皮",
+      "outfit": {
+        "summary": "舒服的日常打扮",
+        "items": [
+          {
+            "category": "hairstyle",
+            "name": "低马尾",
+            "details": ""
+          },
+          {
+            "category": "underwear",
+            "name": "棉质内衣",
+            "details": ""
+          },
+          {
+            "category": "underpants",
+            "name": "棉质内裤",
+            "details": ""
+          },
+          {
+            "category": "top",
+            "name": "白色T恤",
+            "details": ""
+          },
+          {
+            "category": "bottom",
+            "name": "牛仔裤",
+            "details": ""
+          },
+          {
+            "category": "shoes",
+            "name": "帆布鞋",
+            "details": ""
+          }
+        ],
+        "style": "极简都市风"
+      },
+      "timeline": [
+        {
+          "id": "sleep",
+          "start": "00:00",
+          "end": "07:30",
+          "activity": "睡觉",
+          "location": "家",
+          "state": "sleep",
+          "availability": "blocked",
+          "participant_ids": []
+        },
+        {
+          "id": "breakfast",
+          "start": "07:30",
+          "end": "08:00",
+          "activity": "吃早饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "morning",
+          "start": "08:00",
+          "end": "12:00",
+          "activity": "散步",
+          "location": "家",
+          "state": "focus",
+          "availability": "low",
+          "participant_ids": []
+        },
+        {
+          "id": "lunch",
+          "start": "12:00",
+          "end": "13:00",
+          "activity": "吃午饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "nap",
+          "start": "13:00",
+          "end": "14:00",
+          "activity": "午休放空",
+          "location": "家",
+          "state": "available",
+          "availability": "low",
+          "participant_ids": []
+        },
+        {
+          "id": "afternoon",
+          "start": "14:00",
+          "end": "18:00",
+          "activity": "逛超市",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "dinner",
+          "start": "18:00",
+          "end": "19:00",
+          "activity": "吃晚饭",
+          "location": "家",
+          "state": "available",
+          "availability": "normal",
+          "participant_ids": []
+        },
+        {
+          "id": "evening",
+          "start": "19:00",
+          "end": "23:00",
+          "activity": "整理房间",
+          "location": "家",
+          "state": "available",
+          "availability": "high",
+          "participant_ids": []
+        },
+        {
+          "id": "night",
+          "start": "23:00",
+          "end": "24:00",
+          "activity": "睡觉",
+          "location": "家",
+          "state": "sleep",
+          "availability": "blocked",
+          "participant_ids": []
+        }
+      ],
+      "proactive_windows": [
+        {
+          "id": "hi",
+          "at": "20:00",
+          "intent": "分享今天的小事",
+          "audience": "both",
+          "source_item_id": "evening"
+        }
+      ],
+      "status": "ok",
+      "revision": "fee10a798676",
+      "weather": {
+        "condition": "微风",
+        "temperature_low": 15,
+        "temperature_high": 25,
+        "description": "有微风，体感舒适"
+      },
+      "budget_bonus": {
+        "private": 1,
+        "group": 0
+      }
+    }
+  },
+  "schedule_requirements": {}
+}

@@ -4,7 +4,7 @@ import json
 import random
 import threading
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from .jsonio import atomic_write_json
@@ -370,6 +370,35 @@ class FoodSystem:
         }
         _write_json(path, payload)
 
+    def settle(self, now: datetime) -> int:
+        """Apply the day's fridge changes whose time has come (groceries in, cooked dishes out).
+
+        Planning a day queues them with the end time of the shopping trip or the meal;
+        before, the whole day's groceries were in the fridge from midnight on. Returns how
+        many changes were applied.
+        """
+        if self.data_dir is None:
+            return 0
+        stamp = now.strftime("%Y-%m-%dT%H:%M")
+        with self._lock:
+            state = self.load_state()
+            pending = [entry for entry in state.get("pending_stock") or [] if isinstance(entry, dict)]
+            due = [entry for entry in pending if str(entry.get("at") or "") <= stamp]
+            if not due:
+                return 0
+            inventory = self.load_inventory()
+            category_of = self._category_map(self.load_catalog())
+            for entry in sorted(due, key=lambda item: str(item.get("at") or "")):
+                if entry.get("kind") == "add":
+                    for name in entry.get("names") or []:
+                        self._add_stock(inventory, str(name), category_of)
+                elif entry.get("kind") == "consume":
+                    self._consume_dish(inventory, entry.get("meal") or {})
+            state["pending_stock"] = [entry for entry in pending if entry not in due]
+            self.save_inventory(inventory, now.date())
+            self.save_state(state)
+        return len(due)
+
     def load_state(self) -> dict:
         path = self.state_path()
         if path is None:
@@ -382,7 +411,7 @@ class FoodSystem:
             value = payload.get(key)
             if isinstance(value, dict):
                 state[key] = value
-        for key in ("log", "shopping"):
+        for key in ("log", "shopping", "pending_stock"):
             value = payload.get(key)
             if isinstance(value, list):
                 state[key] = [item for item in value if isinstance(item, dict)]
@@ -401,6 +430,7 @@ class FoodSystem:
             "applied": state.get("applied", {}),
             "log": state.get("log", []),
             "shopping": state.get("shopping", []),
+            "pending_stock": state.get("pending_stock", []),
         }
         _write_json(path, payload)
 
@@ -413,6 +443,7 @@ class FoodSystem:
             "applied": {},
             "log": [],
             "shopping": [],
+            "pending_stock": [],
         }
 
     @staticmethod
@@ -1043,16 +1074,19 @@ class FoodSystem:
             timeline = sorted(
                 getattr(plan, "timeline", ()), key=lambda item: item.start
             )
-            for item in timeline:
+            for index, item in enumerate(timeline):
                 text = f"{item.activity} {item.location}"
+                happens = f"{plan.date}T{'23:59' if item.end == '24:00' else item.end}"
                 if self._is_shopping(text, scene_names):
+                    following = timeline[index + 1] if index + 1 < len(timeline) else None
+                    if following is not None and any(scene in f"{following.activity} {following.location}" for scene in scene_names) and "路" in str(item.location or ""):
+                        # "步行去超市补点…" ends when she reaches the shop; the groceries come home after the next block
+                        happens = f"{plan.date}T{'23:59' if following.end == '24:00' else following.end}"
                     if restock_enabled:
                         names = self._extract_ingredients(text, catalog, inventory)
-                        for name in names:
-                            self._add_stock(
-                                inventory, name, self._category_map(catalog)
-                            )
                         if names:
+                            # into the fridge when she is back from the shop, not when the day is planned
+                            state.setdefault("pending_stock", []).append({"at": happens, "kind": "add", "names": names})
                             purchased.extend(names)
                             state.setdefault("shopping", []).append(
                                 {
@@ -1086,16 +1120,16 @@ class FoodSystem:
                     }
                 )
                 if source == "home" and consume_enabled:
-                    if self._consume_dish(inventory, meal):
-                        consumed.append(dish)
+                    state.setdefault("pending_stock", []).append(
+                        {"at": happens, "kind": "consume", "meal": {"dish": dish, "ingredients": list(meal.get("ingredients", []))}}
+                    )
+                    consumed.append(dish)
                 elif source == "out":
                     eaten_out.append(dish)
 
             applied[key] = str(getattr(plan, "revision", ""))
             state["updated_at"] = target.isoformat()
             state.setdefault("menus", {})[key] = menu
-            if consume_enabled or restock_enabled:
-                self.save_inventory(inventory, target)
             self.save_state(state)
         return {
             "status": "applied",
@@ -1271,3 +1305,45 @@ class FoodSystem:
             name for name in sorted(names, key=len, reverse=True) if name in text
         ]
         return list(dict.fromkeys(found))[:12]
+
+
+MEAL_HOURS = {"早餐": 10, "午餐": 14, "晚餐": 20}  # roughly when a meal is over
+
+
+def meals_note(menu: dict, now: datetime) -> str:
+    """Today's three meals in one line, for her proactive messages.
+
+    A real message: "拎着南瓜走回来……中午打算拿它炖个麻婆豆腐" — the pumpkin she bought and
+    the mapo tofu on the lunch menu fused into one dish. With the menu in front of her, each
+    ingredient stays with its own meal.
+    """
+    if not isinstance(menu, dict) or not menu.get("meals"):
+        return ""
+    how = {"home": "在家做", "out": "在外面吃", "delivery": "点外卖"}
+    parts = []
+    for meal in menu.get("meals") or []:
+        if not isinstance(meal, dict):
+            continue
+        name, dish = str(meal.get("meal") or ""), str(meal.get("dish") or "").strip()
+        if not name:
+            continue
+        source = str(meal.get("source") or "simple")
+        if source == "simple" or not dish:
+            text = f"{name}随便对付"
+        else:
+            text = f"{name}{dish}（{how.get(source, source)}）"
+        if now.hour >= MEAL_HOURS.get(name, 24):
+            text += "，已经吃过"
+        parts.append(text)
+    if not parts:
+        return ""
+    bought = [str(item) for item in (menu.get("shopping") or []) if str(item).strip()]
+    line = "【今天的饭】" + "；".join(parts) + "。"
+    if bought:
+        line += "今天要买的：" + "、".join(bought[:6]) + "。"
+    return line + "说到吃的就按这个来，别把一样东西说成另一道菜的材料，也别说还没到的那顿已经吃了。"
+
+
+def settle_due(data_dir: Path, now: datetime) -> int:
+    """``FoodSystem.settle`` for callers that only have the data directory."""
+    return FoodSystem(data_dir, Path(__file__).with_name("food_catalog.json")).settle(now)

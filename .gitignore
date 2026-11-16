@@ -9,7 +9,6 @@ __pycache__/
 /data/
 *.log
 cmd_config.json
-astrbot_plugin_virtual_life_config.json
 *.bak
 *.bak-*
 
@@ -27,3 +26,5 @@ Thumbs.db
 # Release artifacts
 dist/
 *.zip
+prompt_eval_report.json
+prompt_eval_report.md

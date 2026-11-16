@@ -23,6 +23,7 @@ from . import (
     health_journal,
     item_effects,
     life_state,
+    models,
     money,
     mood_history,
     world_events,
@@ -42,48 +43,8 @@ def find_food_catalog_path(plans_path: Path) -> Path:
     return CORE_DIR / "food_catalog.json"
 
 
-SEASON_WEATHER_POOLS = {
-    "春": ("晴朗", "多云", "微风", "小雨", "阴天"),
-    "夏": ("晴朗", "闷热", "雷阵雨", "多云", "微风"),
-    "秋": ("晴朗", "凉爽", "多云", "微风", "小雨"),
-    "冬": ("晴朗", "阴天", "大风", "寒冷", "小雨"),
-}
-
-SEASON_TEMPERATURES = {
-    "春": (12, 22),
-    "夏": (24, 33),
-    "秋": (15, 24),
-    "冬": (3, 12),
-}
-
-WEATHER_TEMP_DELTAS = {
-    "晴朗": (1, 2),
-    "多云": (0, 0),
-    "阴天": (-1, 0),
-    "小雨": (-2, -1),
-    "雷阵雨": (-2, 0),
-    "大风": (-3, -1),
-    "寒冷": (-4, -2),
-    "闷热": (2, 3),
-    "微风": (0, 1),
-    "凉爽": (-1, 0),
-}
-
-WEATHER_DESCRIPTIONS = {
-    "晴朗": "阳光充足，适合外出",
-    "多云": "云量较多，光线柔和",
-    "阴天": "天色偏灰，体感偏凉",
-    "小雨": "有间歇小雨，出门记得带伞",
-    "雷阵雨": "午后可能有雷阵雨，尽量减少户外停留",
-    "大风": "风力较大，注意保暖",
-    "寒冷": "气温偏低，注意保暖",
-    "闷热": "湿度较高，体感闷热",
-    "微风": "有微风，体感舒适",
-    "凉爽": "天气凉爽，体感舒适",
-}
-
-
 def default_weather(date_text: str) -> dict:
+    """The weather a day gets when its plan has none (same as the schedule generator uses)."""
     try:
         target = date.fromisoformat(str(date_text or ""))
     except ValueError:
@@ -93,29 +54,7 @@ def default_weather(date_text: str) -> dict:
             "temperature_high": None,
             "description": "",
         }
-    month = target.month
-    season = (
-        "春"
-        if month in (3, 4, 5)
-        else "夏"
-        if month in (6, 7, 8)
-        else "秋"
-        if month in (9, 10, 11)
-        else "冬"
-    )
-    pool = SEASON_WEATHER_POOLS[season]
-    condition = pool[target.toordinal() % len(pool)]
-    low, high = SEASON_TEMPERATURES[season]
-    low_delta, high_delta = WEATHER_TEMP_DELTAS.get(condition, (0, 0))
-    low += low_delta
-    high += high_delta
-    low = min(low, high)
-    return {
-        "condition": condition,
-        "temperature_low": low,
-        "temperature_high": high,
-        "description": WEATHER_DESCRIPTIONS.get(condition, ""),
-    }
+    return models.weather_for_date(target).to_dict()
 
 
 ROOM_FLOORS = {
@@ -339,14 +278,14 @@ def load_fridge(plans_path: Path) -> dict:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {"ingredients": [], "updated_at": "", "source": "virtual_life"}
+        return {"ingredients": [], "updated_at": "", "source": "simlife"}
     ingredients = payload.get("ingredients", []) if isinstance(payload, dict) else []
     return {
         "ingredients": [item for item in ingredients if isinstance(item, dict)],
         "updated_at": str(payload.get("updated_at") or "")
         if isinstance(payload, dict)
         else "",
-        "source": "virtual_life",
+        "source": "simlife",
     }
 
 
@@ -1014,7 +953,7 @@ def build_state(
     try:
         plans = load_plans(plans_path)
     except (OSError, ValueError, TypeError):
-        error = "日程暂不可用，请先生成虚拟日程"
+        error = "日程暂不可用，请先生成日程"
     now = now or datetime.now()
     today = now.date()
     plan, personas = select_plan(plans, persona, today)
@@ -1102,7 +1041,7 @@ def build_state(
                     now=now,
                 )
             except Exception:
-                logger.debug("[虚拟人生] build_state 出错，已忽略", exc_info=True)
+                logger.debug("[模拟人生] build_state 出错，已忽略", exc_info=True)
     except (OSError, TypeError, ValueError):
         needs = {}
     persona_id = plan_persona(plan) if plan else "未连接"

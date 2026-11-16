@@ -89,7 +89,7 @@
     if (pageParams.get('item')) state.pendingItem = pageParams.get('item');
     applyAnimations();
     applyRenderMode();
-    if (want3D()) ensure3DScripts();
+    if (want3D()) ensure3DScripts('core');
     if ($('render-toggle')) $('render-toggle').addEventListener('click', cycleRenderMode);
     $('anim-toggle').addEventListener('click', function () {
       state.animations = !state.animations;
@@ -340,7 +340,7 @@
     $('camera-toggle').addEventListener('click', enterCameraMode);
     $('camera-cancel').addEventListener('click', exitCameraMode);
     $('camera-character').addEventListener('click', function () {
-      if (cameraMode) takeCameraPhoto({ target: 'character' }, '拍一张月月');
+      if (cameraMode) takeCameraPhoto({ target: 'character' }, ('拍一张' + herName()));
     });
     $('camera-room').addEventListener('click', function () {
       if (cameraMode) takeCameraPhoto({ target: 'room' }, '拍下这个房间');
@@ -411,6 +411,7 @@
     $('outfit-modal').addEventListener('click', function (event) {
       if (event.target === $('outfit-modal')) closeOutfit();
     });
+    initPersonaBuilder();
     $('health-open').addEventListener('click', function () {
       closeFunctionMenu();
       openHealth();
@@ -578,10 +579,25 @@
     });
     $('system-toggle').addEventListener('click', openSystem);
     $('system-close').addEventListener('click', closeSystem);
+    $('setup-toggle').addEventListener('click', openSetup);
+    $('setup-close').addEventListener('click', closeSetup);
+    $('companion-toggle').addEventListener('click', openCompanion);
+    $('scene-picker-toggle').addEventListener('click', function () {
+      var picker = $('scene-picker');
+      var open = picker.classList.toggle('collapsed') === false;
+      this.setAttribute('aria-expanded', open ? 'true' : 'false');
+      this.textContent = open ? '收起 ▴' : '看看别处 ▾';
+    });
+    $('companion-close').addEventListener('click', closeCompanion);
+    $('companion-body').addEventListener('change', function (event) {
+      var box = event.target.closest('[data-companion]');
+      if (box) saveCompanion(box.getAttribute('data-companion'), box.checked);
+    });
     $('system-refresh').addEventListener('click', renderSystem);
     $('system-export').addEventListener('click', exportDiagnostics);
     $('system-reset-prefs').addEventListener('click', resetViewPreferences);
-    $('system-backup').addEventListener('click', backupAllData);
+    $('system-backup').addEventListener('click', function () { backupAllData(false); });
+    if ($('system-backup-safe')) $('system-backup-safe').addEventListener('click', function () { backupAllData(true); });
     $('system-restore').addEventListener('click', function () {
       $('backup-file').click();
     });
@@ -590,6 +606,18 @@
       $('backup-file').value = '';
     });
     $('system-body').addEventListener('click', function (event) {
+      var shortcut = event.target.closest('[data-system-click]');
+      if (shortcut) {
+        var targetId = shortcut.getAttribute('data-system-click');
+        $(targetId).click();
+        if (targetId === 'render-toggle' || targetId === 'anim-toggle') shortcut.textContent = $(targetId).textContent;
+        return;
+      }
+      var restore = event.target.closest('[data-auto-backup]');
+      if (restore) {
+        restoreAutoBackup(restore.getAttribute('data-auto-backup'), restore.getAttribute('data-auto-backup-label') || '');
+        return;
+      }
       var row = event.target.closest('[data-system-target]');
       if (!row) return;
       var target = $(row.getAttribute('data-system-target'));
@@ -788,6 +816,35 @@
     });
     $('memory-toggle').addEventListener('click', openMemory);
     $('memory-close').addEventListener('click', closeMemory);
+    $('memory-body').addEventListener('click', function (event) {
+      var close = event.target.closest('[data-reminder-close]');
+      if (close) {
+        closeReminder(close.getAttribute('data-reminder-close'), close.getAttribute('data-reminder-umo'));
+        return;
+      }
+      var routine = event.target.closest('[data-routine-remove]');
+      if (routine) {
+        postReminder('routine/remove', { id: routine.getAttribute('data-routine-remove') });
+        return;
+      }
+      if (event.target.closest('#owner-memory-export')) { exportOwnerMemory(); return; }
+      if (event.target.closest('#owner-memory-forget')) { forgetOwnerMemory(); return; }
+      var person = event.target.closest('[data-person-remove]');
+      if (person) {
+        postReminder('people/remove', { key: person.getAttribute('data-person-remove') });
+        return;
+      }
+      var remove = event.target.closest('[data-profile-remove]');
+      if (remove) {
+        postReminder('profile/remove', { id: remove.getAttribute('data-profile-remove') });
+        return;
+      }
+      if (event.target.closest('#profile-add')) addProfile();
+      if (event.target.closest('#special-days-save')) saveSpecialDays();
+    });
+    $('memory-body').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && event.target && event.target.id === 'profile-add-input') addProfile();
+    });
     $('memory-modal').addEventListener('click', function (event) {
       if (event.target === $('memory-modal')) closeMemory();
     });
@@ -910,6 +967,8 @@
       if (!$('integration-modal').classList.contains('hidden')) closeIntegrations();
       if (!$('schedule-modal').classList.contains('hidden')) closeScheduleDetail();
       if (!$('wish-modal').classList.contains('hidden')) closeWishes();
+      if (!$('setup-modal').classList.contains('hidden')) closeSetup();
+      if (!$('companion-modal').classList.contains('hidden')) closeCompanion();
       if (!$('function-menu').classList.contains('hidden')) closeFunctionMenu();
       if (cameraMode) exitCameraMode();
     });
@@ -917,6 +976,7 @@
     fetchWishes();
     if (pageParams.get('items') === '1') toggleItemDrawer(true);
     fetchState();
+    maybeOpenSetup();
     setInterval(function () {
       if (!document.hidden) fetchState();
     }, 2000);

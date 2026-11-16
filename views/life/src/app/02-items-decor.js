@@ -549,7 +549,7 @@
     var gameBox = $('game-box');
     if (gameBox) gameBox.classList.toggle('hidden', !isGameItem(item));
     var gameOpen = $('game-open');
-    if (gameOpen) gameOpen.textContent = isBoardGame(item) ? '开一局桌游' : '和月月打游戏';
+    if (gameOpen) gameOpen.textContent = isBoardGame(item) ? '开一局桌游' : ('和' + herName() + '打游戏');
     renderItemState(item);
     renderItemActions(item);
     var interactButton = $('interact-action');

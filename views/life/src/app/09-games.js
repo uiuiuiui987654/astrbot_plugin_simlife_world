@@ -99,8 +99,8 @@
     $('game-select-step').classList.remove('hidden');
     $('game-head-title').textContent = boardMode ? '桌游' : '游戏机';
     $('game-sub').textContent = boardMode
-      ? '选一个桌游，和月月下一局'
-      : '选一个小游戏，和月月打';
+      ? ('选一个桌游，和' + herName() + '下一局')
+      : ('选一个小游戏，和' + herName() + '打');
     document.querySelectorAll('#game-select-step .game-pick').forEach(function (button) {
       button.classList.toggle('hidden', boardMode && button.getAttribute('data-board') !== '1');
     });
@@ -139,7 +139,7 @@
     if (game === 'battle') {
       $('game-battle-step').classList.remove('hidden');
       $('game-title').textContent = '街机对战';
-      $('game-sub').textContent = '你 VS 月月';
+      $('game-sub').textContent = ('你 VS ' + herName());
       startBattle();
     } else if (game === 'rps') {
       $('game-rps-step').classList.remove('hidden');
@@ -154,7 +154,7 @@
     } else if (game === 'memory') {
       $('game-memory-step').classList.remove('hidden');
       $('game-title').textContent = '翻牌记忆';
-      $('game-sub').textContent = '和月月比步数';
+      $('game-sub').textContent = ('和' + herName() + '比步数');
       startMemory();
     } else if (game === 'guess') {
       $('game-guess-step').classList.remove('hidden');
@@ -184,7 +184,7 @@
     } else {
       $('game-ttt-step').classList.remove('hidden');
       $('game-title').textContent = '井字棋';
-      $('game-sub').textContent = '你执 X，月月执 O';
+      $('game-sub').textContent = ('你执 X，' + herName() + '执 O');
       startTtt();
     }
   }
@@ -209,8 +209,8 @@
     $('game-ai-reply').classList.add('hidden');
     $('game-ai-reply').textContent = '';
     $('game-sub').textContent = isBoardGame(state.selectedItem)
-      ? '选一个桌游，和月月下一局'
-      : '选一个小游戏，和月月打';
+      ? ('选一个桌游，和' + herName() + '下一局')
+      : ('选一个小游戏，和' + herName() + '打');
   }
 
   function gameResultNode() {
@@ -384,7 +384,7 @@
     battle.busy = true;
     setBattleButtons(false);
     appendBattleLog('你：' + GAME_MOVE_LABELS[move] + '！');
-    appendBattleLog('月月正在选招式……');
+    appendBattleLog((herName() + '正在选招式……'));
     var aiMove = pickBattleAiMove();
     window.setTimeout(function () {
       resolveBattleTurn(move, aiMove);
@@ -407,12 +407,12 @@
     }
     battle.aiHp = Math.max(0, battle.aiHp - playerDamage);
     battle.playerHp = Math.max(0, battle.playerHp - aiDamage);
-    var lines = ['月月：' + GAME_MOVE_LABELS[aiMove] + '！'];
-    if (playerDamage > 0) lines.push('你对月月造成 ' + playerDamage + ' 点伤害。');
+    var lines = [(herName() + '：') + GAME_MOVE_LABELS[aiMove] + '！'];
+    if (playerDamage > 0) lines.push(('你对' + herName() + '造成 ') + playerDamage + ' 点伤害。');
     else if (playerMove === 'defend') lines.push('你摆出防御姿态。');
-    if (aiDamage > 0) lines.push('月月对你造成 ' + aiDamage + ' 点伤害。');
-    else if (aiMove === 'defend') lines.push('月月选择了防御。');
-    if (aiMove !== 'defend' && Math.random() < 0.55) lines.push('月月：' + battleTaunt(aiMove));
+    if (aiDamage > 0) lines.push((herName() + '对你造成 ') + aiDamage + ' 点伤害。');
+    else if (aiMove === 'defend') lines.push((herName() + '选择了防御。'));
+    if (aiMove !== 'defend' && Math.random() < 0.55) lines.push((herName() + '：') + battleTaunt(aiMove));
     if (battle.playerCd > 0) battle.playerCd -= 1;
     if (battle.aiCd > 0) battle.aiCd -= 1;
     appendBattleLog(lines.join('\n'));
@@ -441,10 +441,10 @@
     var summary;
     var chat;
     if (result === 'win') {
-      summary = '你赢了！月月还剩 ' + battle.aiHp + ' 点血。';
+      summary = ('你赢了！' + herName() + '还剩 ') + battle.aiHp + ' 点血。';
       chat = '刚刚跟你打街机，我赢了，你只剩 ' + battle.aiHp + ' 血，服不服？';
     } else if (result === 'lose') {
-      summary = '月月赢了。你还剩 ' + battle.playerHp + ' 点血。';
+      summary = (herName() + '赢了。你还剩 ') + battle.playerHp + ' 点血。';
       chat = '刚刚跟你打街机我输了，我还剩 ' + battle.playerHp + ' 血，下次再来。';
     } else {
       summary = '平局，谁也没服谁。';
@@ -508,15 +508,15 @@
       $('game-rps-ai').textContent = String(rps.ai);
     }
     $('game-rps-round').textContent = '第 ' + rps.round + ' 局';
-    var line = '你出' + playerLabel + '，月月出' + aiLabel + '。' +
-      (result === 'draw' ? '平局。' : result === 'player' ? '你赢一局。' : '月月赢一局。');
+    var line = '你出' + playerLabel + ('，' + herName() + '出') + aiLabel + '。' +
+      (result === 'draw' ? '平局。' : result === 'player' ? '你赢一局。' : (herName() + '赢一局。'));
 
     if (rps.player >= 2 || rps.ai >= 2) {
       rps.over = true;
       rps.busy = false;
       var win = rps.player >= 2;
       var summary = win ? '你赢了！最终比分 ' + rps.player + ' : ' + rps.ai + '。'
-        : '月月赢了，最终比分 ' + rps.player + ' : ' + rps.ai + '。';
+        : (herName() + '赢了，最终比分 ') + rps.player + ' : ' + rps.ai + '。';
       var chat = win ? '刚刚跟你猜拳我赢了，最终 ' + rps.player + ' : ' + rps.ai + '，服不服？'
         : '刚刚跟你猜拳我输了，最终 ' + rps.ai + ' : ' + rps.player + '，再来一局？';
       $('game-rps-log').textContent = line + '\n' + summary;
@@ -546,7 +546,7 @@
     $('game-mole-player').textContent = '0';
     $('game-mole-ai').textContent = String(mole.aiScore);
     $('game-mole-time').textContent = '8.0s';
-    $('game-mole-status').textContent = '准备打地鼠，月月已经准备好了。';
+    $('game-mole-status').textContent = ('准备打地鼠，' + herName() + '已经准备好了。');
     $('game-mole-start').classList.remove('hidden');
     $('game-mole-start').disabled = false;
     renderMoleGrid();
@@ -629,9 +629,9 @@
     mole.over = true;
     var win = mole.score > mole.aiScore;
     var draw = mole.score === mole.aiScore;
-    var summary = win ? '你赢了！你打了 ' + mole.score + ' 只，月月打了 ' + mole.aiScore + ' 只。'
+    var summary = win ? '你赢了！你打了 ' + mole.score + (' 只，' + herName() + '打了 ') + mole.aiScore + ' 只。'
       : draw ? '平局，你们都打了 ' + mole.score + ' 只。'
-        : '月月赢了。你打了 ' + mole.score + ' 只，月月打了 ' + mole.aiScore + ' 只。';
+        : (herName() + '赢了。你打了 ') + mole.score + (' 只，' + herName() + '打了 ') + mole.aiScore + ' 只。';
     var chat = win ? '刚刚跟你打地鼠我赢了，我打了 ' + mole.score + ' 只，你才 ' + mole.aiScore + ' 只。'
       : draw ? '刚刚跟你打地鼠打成平手，都打了 ' + mole.score + ' 只，再来？'
         : '刚刚跟你打地鼠我输了，你打了 ' + mole.aiScore + ' 只，我只有 ' + mole.score + ' 只。';
@@ -660,7 +660,7 @@
     ttt.busy = false;
     ttt.over = false;
     renderTtt();
-    $('game-ttt-status').textContent = '你执 X，月月执 O，你先手。';
+    $('game-ttt-status').textContent = ('你执 X，' + herName() + '执 O，你先手。');
     setTttButtons(true);
   }
 
@@ -718,7 +718,7 @@
       return;
     }
     ttt.busy = true;
-    $('game-ttt-status').textContent = '月月正在想……';
+    $('game-ttt-status').textContent = (herName() + '正在想……');
     ttt.timer = window.setTimeout(function () {
       tttAiMove();
     }, 380);
@@ -781,7 +781,7 @@
       summary = '你赢了！你连成一线了。';
       chat = '刚刚跟你下井字棋我赢了，我连成一线了，再来一局？';
     } else if (result === 'lose') {
-      summary = '月月赢了，她连成一线了。';
+      summary = (herName() + '赢了，她连成一线了。');
       chat = '刚刚跟你下井字棋我输了，你连成一线了，再来一局？';
     } else {
       summary = '平局，棋盘满了，谁也没连成线。';
@@ -819,7 +819,7 @@
     memory.over = false;
     $('game-memory-moves').textContent = '0';
     $('game-memory-ai').textContent = String(memory.aiMoves);
-    $('game-memory-status').textContent = '点开两张牌，找出相同图案。月月说 ' + memory.aiMoves + ' 步内能完成。';
+    $('game-memory-status').textContent = ('点开两张牌，找出相同图案。' + herName() + '说 ') + memory.aiMoves + ' 步内能完成。';
     renderMemoryGrid();
   }
 
@@ -884,8 +884,8 @@
     memory.busy = false;
     var win = memory.moves <= memory.aiMoves;
     var summary = win
-      ? '你赢了！你用了 ' + memory.moves + ' 步，月月目标 ' + memory.aiMoves + ' 步。'
-      : '月月赢了。你用了 ' + memory.moves + ' 步，超过她的 ' + memory.aiMoves + ' 步。';
+      ? '你赢了！你用了 ' + memory.moves + (' 步，' + herName() + '目标 ') + memory.aiMoves + ' 步。'
+      : (herName() + '赢了。你用了 ') + memory.moves + ' 步，超过她的 ' + memory.aiMoves + ' 步。';
     var chat = win
       ? '刚刚跟你玩翻牌记忆我赢了，我 ' + memory.moves + ' 步就翻完了，还挺快。'
       : '刚刚跟你玩翻牌记忆我输了，我用了 ' + memory.moves + ' 步，你给的目标是 ' + memory.aiMoves + ' 步。';
@@ -907,7 +907,7 @@
     $('game-guess-submit').disabled = false;
     $('game-guess-input').value = '';
     $('game-guess-range').textContent = '范围 1 – 100';
-    $('game-guess-status').textContent = '月月想好数字了，你猜。还剩 7 次机会。';
+    $('game-guess-status').textContent = (herName() + '想好数字了，你猜。还剩 7 次机会。');
     window.setTimeout(function () {
       var input = $('game-guess-input');
       if (input) input.focus();
@@ -951,7 +951,7 @@
       summary = '猜中了！答案是 ' + guess.target + '，你用了 ' + guess.attempts + ' 次。';
       chat = '刚刚跟你玩猜数字，你选的 ' + guess.target + ' 被我 ' + guess.attempts + ' 次就猜中了，运气不错。';
     } else {
-      summary = '没猜中。月月选的数字是 ' + guess.target + '，7 次机会用完了。';
+      summary = ('没猜中。' + herName() + '选的数字是 ') + guess.target + '，7 次机会用完了。';
       chat = '刚刚跟你玩猜数字我输了，你选的 ' + guess.target + ' 我 7 次都没猜到，下次再练练。';
     }
     $('game-guess-status').textContent = summary;
@@ -991,10 +991,10 @@
     var line;
     if (playerRoll > aiRoll) {
       dice.player += 1;
-      line = '你掷出 ' + playerRoll + '，月月掷出 ' + aiRoll + '，你赢一局。';
+      line = '你掷出 ' + playerRoll + ('，' + herName() + '掷出 ') + aiRoll + '，你赢一局。';
     } else if (playerRoll < aiRoll) {
       dice.ai += 1;
-      line = '你掷出 ' + playerRoll + '，月月掷出 ' + aiRoll + '，月月赢一局。';
+      line = '你掷出 ' + playerRoll + ('，' + herName() + '掷出 ') + aiRoll + ('，' + herName() + '赢一局。');
     } else {
       line = '都是 ' + playerRoll + ' 点，平局，重掷。';
     }
@@ -1006,7 +1006,7 @@
       var win = dice.player >= 2;
       var summary = win
         ? '你赢了！最终比分 ' + dice.player + ' : ' + dice.ai + '。'
-        : '月月赢了，最终比分 ' + dice.player + ' : ' + dice.ai + '。';
+        : (herName() + '赢了，最终比分 ') + dice.player + ' : ' + dice.ai + '。';
       var chat = win
         ? '刚刚跟你掷骰子我赢了，比分 ' + dice.player + ' : ' + dice.ai + '，运气也是实力。'
         : '刚刚跟你掷骰子我输了，比分 ' + dice.ai + ' : ' + dice.player + '，你运气不错。';
@@ -1037,7 +1037,7 @@
     gomoku.busy = false;
     gomoku.over = false;
     renderGomoku();
-    $('game-gomoku-status').textContent = '你执 X，月月执 O，你先手。';
+    $('game-gomoku-status').textContent = ('你执 X，' + herName() + '执 O，你先手。');
   }
 
   function renderGomoku() {
@@ -1100,7 +1100,7 @@
       return;
     }
     gomoku.busy = true;
-    $('game-gomoku-status').textContent = '月月正在落子……';
+    $('game-gomoku-status').textContent = (herName() + '正在落子……');
     gomoku.timer = window.setTimeout(gomokuAiMove, 380);
   }
 
@@ -1233,7 +1233,7 @@
       summary = '你赢了！你先连成了五子。';
       chat = '刚刚跟你下五子棋我赢了，我先连成五子，服不服？';
     } else if (result === 'lose') {
-      summary = '月月赢了，她先连成了五子。';
+      summary = (herName() + '赢了，她先连成了五子。');
       chat = '刚刚跟你下五子棋我输了，你先连成五子，再来一局？';
     } else {
       summary = '平局，棋盘满了也没人连成五子。';
@@ -1255,7 +1255,7 @@
     game.busy = false;
     game.over = false;
     stopConnect4Timer();
-    renderConnect4('你执红，月月执黄，点一列落子。');
+    renderConnect4(('你执红，' + herName() + '执黄，点一列落子。'));
   }
 
   function renderConnect4(message) {
@@ -1385,7 +1385,7 @@
       return;
     }
     game.busy = true;
-    renderConnect4('月月在盯着棋盘想……');
+    renderConnect4((herName() + '在盯着棋盘想……'));
     stopConnect4Timer();
     game.timer = window.setTimeout(connect4AiMove, 420);
   }
@@ -1401,7 +1401,7 @@
       summary = '你赢了！先连成了四个。';
       chat = '刚刚四子棋我赢了，先连成四子，服不服？';
     } else if (result === 'lose') {
-      summary = '月月赢了，她先连成了四个。';
+      summary = (herName() + '赢了，她先连成了四个。');
       chat = '刚刚四子棋我输了，你先连成四子，再来一局？';
     } else {
       summary = '平局，棋盘满了也没人连成四个。';
@@ -1511,7 +1511,7 @@
       if (!Object.keys(reversiMoves(1)).length) finishReversi();
       else {
         game.busy = false;
-        renderReversi('月月没有位置可下，轮到你了。');
+        renderReversi((herName() + '没有位置可下，轮到你了。'));
       }
       return;
     }
@@ -1532,7 +1532,7 @@
     reversiApply(Number(best), 2);
     game.busy = false;
     var playerMoves = reversiMoves(1);
-    renderReversi(Object.keys(playerMoves).length ? '轮到你落子。' : '你没有位置可下，月月继续。');
+    renderReversi(Object.keys(playerMoves).length ? '轮到你落子。' : ('你没有位置可下，' + herName() + '继续。'));
     if (!Object.keys(reversiMoves(1)).length && !Object.keys(moves).length) {
       finishReversi();
     } else if (!Object.keys(playerMoves).length) {
@@ -1547,12 +1547,12 @@
     if (game.busy || game.over) return;
     if (!reversiApply(index, 1)) return;
     game.busy = true;
-    renderReversi('月月在翻棋……');
+    renderReversi((herName() + '在翻棋……'));
     if (!Object.keys(reversiMoves(2)).length) {
       if (!Object.keys(reversiMoves(1)).length) finishReversi();
       else {
         game.busy = false;
-        renderReversi('月月没有位置可下，轮到你了。');
+        renderReversi((herName() + '没有位置可下，轮到你了。'));
       }
       return;
     }
@@ -1575,7 +1575,7 @@
     var summary = result === 'win'
       ? '你赢了！黑棋 ' + player + ' 比 ' + ai + '。'
       : result === 'lose'
-        ? '月月赢了，白棋 ' + ai + ' 比 ' + player + '。'
+        ? (herName() + '赢了，白棋 ') + ai + ' 比 ' + player + '。'
         : '平局，黑白棋 ' + player + ' 比 ' + ai + '。';
     renderReversi(summary);
     showGameResult(summary, summary + ' 再来一局？', {

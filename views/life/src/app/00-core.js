@@ -1,8 +1,8 @@
 (function () {
   'use strict';
 
-  window.__VIRTUAL_LIFE_UI_VERSION = '20261110-perf1';
-  console.log('[VirtualLife UI] ' + window.__VIRTUAL_LIFE_UI_VERSION);
+  window.__SIMLIFE_UI_VERSION = '20261112-cam1';
+  console.log('[模拟人生 面板] ' + window.__SIMLIFE_UI_VERSION);
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -166,7 +166,48 @@
     weeklyChartTheme: storedSort('weekly-theme', ['dark', 'warm', 'light'], 'dark'),
     deliveryMap: null
   };
-  var renderState = { home: '', scene: '', picker: '', next: '', timeline: '' };
+
+  // Her name in buttons and toasts: from the plugin setting / persona ("你叫小雨"), else "她".
+  // Static texts in index.html are written with the developer's character name and swapped here.
+  var HER_NAME_IN_PAGE = '月月';
+  var herNameSlots = null;
+  var herNameShown = HER_NAME_IN_PAGE;
+
+  function herName() {
+    // it also goes into HTML strings (aria-label…): keep markup characters out
+    var name = String((state.data && state.data.her_name) || '').replace(/[<>"'&]/g, '').trim();
+    return name || '她';
+  }
+
+  function applyHerName() {
+    var name = herName();
+    if (!herNameSlots) {
+      herNameSlots = [];
+      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      var node;
+      while ((node = walker.nextNode())) {
+        if (node.nodeValue.indexOf(HER_NAME_IN_PAGE) !== -1) {
+          herNameSlots.push({ node: node, attr: null, template: node.nodeValue });
+        }
+      }
+      ['placeholder', 'aria-label', 'title'].forEach(function (attr) {
+        document.querySelectorAll('[' + attr + '*="' + HER_NAME_IN_PAGE + '"]').forEach(function (element) {
+          herNameSlots.push({ node: element, attr: attr, template: element.getAttribute(attr) });
+        });
+      });
+    }
+    if (name === herNameShown) return;
+    var before = herNameShown;
+    herNameSlots.forEach(function (slot) {
+      var current = slot.attr ? slot.node.getAttribute(slot.attr) : slot.node.nodeValue;
+      // leave a text alone once a script has written something else into it
+      if (current !== slot.template.split(HER_NAME_IN_PAGE).join(before)) return;
+      var next = slot.template.split(HER_NAME_IN_PAGE).join(name);
+      if (slot.attr) slot.node.setAttribute(slot.attr, next);
+      else slot.node.nodeValue = next;
+    });
+    herNameShown = name;
+  }  var renderState = { home: '', scene: '', picker: '', next: '', timeline: '' };
 
   var SCENES = [
     { key: 'cafe', label: '咖啡馆' },

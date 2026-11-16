@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "personas": {
+    "小雨": {
+      "status": "healthy",
+      "onset": "",
+      "sick_days": 0,
+      "recovered_at": "",
+      "recovery_required_days": 0,
+      "recovery_log": [],
+      "episodes": [],
+      "fever_recovery": false,
+      "heat_recovery": false,
+      "updated_at": "2026-11-13"
+    }
+  }
+}

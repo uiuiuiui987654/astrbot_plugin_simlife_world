@@ -1,6 +1,6 @@
 """Life-state context for LLM requests and chat recall.
 
-Mixin for ProactiveVirtualDailyPlugin; split out of main.py without behaviour changes.
+Mixin for SimLifeWorldPlugin; split out of main.py without behaviour changes.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from .. import (
     furniture_state,
     health_journal,
     item_effects,
+    life_memory,
     life_state,
     mood_history,
 )
@@ -86,10 +87,39 @@ class LifeContextMixin:
                     now=now,
                 )
             except Exception:
-                logger.debug("[虚拟人生] _life_needs 出错，已忽略", exc_info=True)
+                logger.debug("[模拟人生] _life_needs 出错，已忽略", exc_info=True)
             return adjusted
         except (OSError, TypeError, ValueError):
             return {}
+
+    # 用户问到这些词时，再带上前几天的记忆
+    MEMORY_RECALL_WORDS = ("昨天", "前天", "最近", "上次", "那天", "之前", "前几天", "记得", "还记得", "这几天", "上周")
+
+    def _sync_life_memory(self, persona_id: str, now: datetime, *, days_back: int = 1) -> None:
+        """Remember what happened today so far, and finish the previous days."""
+        data_dir = getattr(self, "data_dir", None)
+        if data_dir is None or not persona_id:
+            return
+        for offset in range(days_back, -1, -1):
+            day = now.date() - timedelta(days=offset)
+            plan = self.storage.get_plan(day.isoformat(), persona_id)
+            try:
+                life_memory.sync_day(
+                    data_dir, persona_id, day, plan, now=now if offset == 0 else None
+                )
+            except Exception:
+                logger.debug("[模拟人生] 生活记忆同步失败 %s", day, exc_info=True)
+
+    def _life_memory_context(self, persona_id: str, now: datetime, user_text: str = "") -> str:
+        """Today's real happenings, plus earlier days when the user asks about them."""
+        data_dir = getattr(self, "data_dir", None)
+        if data_dir is None or not persona_id:
+            return ""
+        self._sync_life_memory(persona_id, now)
+        parts = [life_memory.today_context(data_dir, persona_id, now.date())]
+        if any(word in str(user_text or "") for word in self.MEMORY_RECALL_WORDS):
+            parts.append(life_memory.recent_context(data_dir, persona_id, now.date()))
+        return "\n".join(part for part in parts if part)
 
     def _life_history_plans(self, plan) -> list:
         """Recent plans used for sleep-debt continuity."""
@@ -161,7 +191,7 @@ class LifeContextMixin:
             text += f"\n\n【刚才的互动】\n{interaction_recap}"
         req.extra_user_content_parts.append(TextPart(text=text).mark_as_temp())
         logger.info(
-            "[虚拟人生] 对话回顾注入 umo=%s 行数=%s 字数=%s 互动=%s",
+            "[模拟人生] 对话回顾注入 umo=%s 行数=%s 字数=%s 互动=%s",
             event.unified_msg_origin,
             recap.count("\n") + 1,
             len(text),
@@ -174,7 +204,7 @@ class LifeContextMixin:
             items = self.interactions.recent(limit)
             now = self._now()
         except Exception:
-            logger.debug("[虚拟人生] _recent_interaction_lines 出错，已忽略", exc_info=True)
+            logger.debug("[模拟人生] _recent_interaction_lines 出错，已忽略", exc_info=True)
             return ""
         cutoff = now - timedelta(minutes=45)
         lines = []
@@ -227,11 +257,11 @@ class LifeContextMixin:
                 },
             )
         except Exception as exc:
-            logger.debug("[虚拟人生] 读取对话回顾失败 umo=%s: %s", umo, exc)
+            logger.debug("[模拟人生] 读取对话回顾失败 umo=%s: %s", umo, exc)
             return ""
 
-    async def get_virtual_life_snapshot(self, umo: str) -> dict[str, Any]:
-        """供其他插件读取当前虚拟生活状态（只读，不触发日程生成）。
+    async def get_simlife_snapshot(self, umo: str) -> dict[str, Any]:
+        """供其他插件读取她当前的生活状态（只读，不触发日程生成）。
 
         This is a stable, read-only interface for other plugins (for example the
         image plugin that renders chat selfies). It only reads the in-memory
@@ -251,7 +281,7 @@ class LifeContextMixin:
         try:
             persona = await self.personas.resolve(umo)
         except Exception as exc:
-            logger.warning("[虚拟人生] 状态快照人格解析失败 umo=%s: %s", umo, exc)
+            logger.warning("[模拟人生] 状态快照人格解析失败 umo=%s: %s", umo, exc)
             return {
                 "ok": False,
                 "reason": "persona_unavailable",
@@ -278,7 +308,7 @@ class LifeContextMixin:
             if pose_hint:
                 snapshot["pose_hint"] = pose_hint
         except Exception:
-            logger.debug("[虚拟人生] get_virtual_life_snapshot 出错，已忽略", exc_info=True)
+            logger.debug("[模拟人生] get_simlife_snapshot 出错，已忽略", exc_info=True)
         snapshot.update(
             {
                 "ok": True,

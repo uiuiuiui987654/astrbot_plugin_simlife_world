@@ -14,8 +14,9 @@ RATES = {
 
 MOOD_BASE = [
     (("开心", "愉快", "兴奋", "满足", "期待", "雀跃", "幸福"), 78),
-    (("平静", "放松", "日常", "慵懒", "安稳", "悠闲"), 66),
-    (("低落", "疲惫", "烦躁", "焦虑", "难过", "失落", "紧张"), 46),
+    (("平静", "放松", "日常", "安稳", "悠闲"), 66),
+    (("慵懒", "有点懒", "心不在焉"), 60),
+    (("低落", "疲惫", "烦躁", "焦虑", "难过", "失落", "紧张", "郁闷"), 46),
 ]
 
 
@@ -119,6 +120,14 @@ def _plan_day(plan: Any) -> str:
 
 
 def _activity_kind(activity: str, state: str) -> str:
+    return _kind_of(activity, state)
+
+
+LEISURE_WORDS = ("看书", "读书", "阅读", "读物", "看小说", "翻几页", "翻两页", "书摘", "摘抄", "手账", "日记", "杂志", "漫画")
+STUDY_WORDS = ("学习", "复习", "备考", "工作", "上班", "报告", "代码", "写稿", "赶稿", "接单", "作业", "上课", "备课", "论文")
+
+
+def _kind_of(activity: str, state: str) -> str:
     text = f"{activity} {state}"
     if "sleep" in text.lower() or any(word in text for word in ("睡觉", "睡眠", "入睡", "午睡", "小憩")):
         return "sleep"
@@ -134,6 +143,10 @@ def _activity_kind(activity: str, state: str) -> str:
         for word in ("跑步", "健身", "瑜伽", "拉伸", "运动", "力量", "锻炼", "慢跑")
     ):
         return "exercise"
+    # reading in bed or writing in her journal is time off, not work (it used to cost energy and
+    # mood like a shift, and counted as "working on the weekend")
+    if any(word in text for word in LEISURE_WORDS) and not any(word in text for word in STUDY_WORDS):
+        return "rest"
     if any(
         word in text
         for word in ("休息", "发呆", "躺着", "放松", "葛优", "坐一会儿", "晒太阳")

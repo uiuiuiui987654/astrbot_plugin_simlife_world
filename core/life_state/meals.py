@@ -598,15 +598,37 @@ def _hydration_at(plan: Any, now_minute: int) -> float:
             hydration -= drain
         if kind == "eat":
             hydration += 6.0
-        if any(word in activity for word in ("果汁", "牛奶", "喝水", "热水", "温水", "汤")):
+        drinking = _drinks_in(activity, kind)
+        if any(word in drinking for word in ("果汁", "牛奶", "喝水", "热水", "温水", "汤")):
             hydration += 20.0
-        elif any(word in activity for word in ("奶茶", "茶")):
+        elif any(word in drinking for word in ("奶茶", "茶")):
             hydration += 16.0
-        elif "咖啡" in activity:
+        elif "咖啡" in drinking:
             hydration += 10.0
         if any(word in activity for word in ("啤酒", "白酒", "红酒", "酒")):
             hydration -= 12.0
     return hydration
+
+
+NOT_DRINKS = ("热水澡", "泡澡", "茶几", "茶具", "洗澡", "泡脚", "汤勺", "烧水壶")
+
+
+def _drinks_in(activity: str, kind: str) -> str:
+    """The part of an activity in which she actually drinks something ("" when she doesn't).
+
+    Cooking a soup is not drinking it — "做番茄豆腐汤" then "吃番茄豆腐汤" used to count the
+    soup twice and pinned her hydration at 100 every evening.
+    """
+    text = activity
+    for word in NOT_DRINKS:
+        text = text.replace(word, "")
+    if "喝" in text or "饮" in text:
+        return text
+    if kind == "eat":
+        return text
+    if any(word in text for word in ("做", "煮", "熬", "炖", "炒", "备菜", "烧")):
+        return ""
+    return text if any(word in text for word in ("果汁", "牛奶", "奶茶", "咖啡", "茶", "温水", "热水")) else ""
 
 
 def _apply_hydration_effects(

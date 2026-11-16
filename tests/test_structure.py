@@ -48,6 +48,31 @@ class HandlerRegistryTests(unittest.TestCase):
         self.assertEqual(handlers, _golden("handlers.json", handlers))
 
 
+class ThinHandlerTests(unittest.TestCase):
+    """Handlers in main.py only parse arguments and forward; the work lives in core/mixins."""
+
+    MAX_LINES = 12  # of code, not counting the docstring AstrBot reads
+
+    @staticmethod
+    def _code_lines(node) -> int:
+        body = node.body
+        if len(body) > 1 and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+            body = body[1:]
+        return node.end_lineno - body[0].lineno + 1
+
+    def test_handlers_stay_thin(self):
+        tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
+        plugin = next(node for node in tree.body if isinstance(node, ast.ClassDef))
+        thick = [
+            f"{node.name} ({self._code_lines(node)} lines)"
+            for node in plugin.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.decorator_list
+            and self._code_lines(node) > self.MAX_LINES
+        ]
+        self.assertEqual(thick, [], "move the body into a mixin under core/mixins/")
+
+
 class FrontendBundleTests(unittest.TestCase):
     def test_bundles_are_up_to_date(self):
         result = subprocess.run(

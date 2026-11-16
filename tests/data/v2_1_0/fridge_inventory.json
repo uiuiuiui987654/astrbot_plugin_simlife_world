@@ -1,0 +1,204 @@
+{
+  "schema_version": 2,
+  "updated_at": "2026-11-13",
+  "ingredients": [
+    {
+      "name": "番茄",
+      "quantity": 3.0,
+      "unit": "个",
+      "category": "蔬菜"
+    },
+    {
+      "name": "青椒",
+      "quantity": 2.0,
+      "unit": "个",
+      "category": "蔬菜"
+    },
+    {
+      "name": "土豆",
+      "quantity": 2.0,
+      "unit": "个",
+      "category": "蔬菜"
+    },
+    {
+      "name": "胡萝卜",
+      "quantity": 2.0,
+      "unit": "根",
+      "category": "蔬菜"
+    },
+    {
+      "name": "洋葱",
+      "quantity": 1.0,
+      "unit": "个",
+      "category": "蔬菜"
+    },
+    {
+      "name": "香菇",
+      "quantity": 4.0,
+      "unit": "朵",
+      "category": "蔬菜"
+    },
+    {
+      "name": "生菜",
+      "quantity": 1.0,
+      "unit": "颗",
+      "category": "蔬菜"
+    },
+    {
+      "name": "青菜",
+      "quantity": 1.0,
+      "unit": "把",
+      "category": "蔬菜"
+    },
+    {
+      "name": "葱",
+      "quantity": 1.0,
+      "unit": "把",
+      "category": "蔬菜"
+    },
+    {
+      "name": "姜",
+      "quantity": 1.0,
+      "unit": "块",
+      "category": "蔬菜"
+    },
+    {
+      "name": "蒜",
+      "quantity": 1.0,
+      "unit": "头",
+      "category": "蔬菜"
+    },
+    {
+      "name": "鸡蛋",
+      "quantity": 6.0,
+      "unit": "个",
+      "category": "肉蛋水产"
+    },
+    {
+      "name": "猪肉",
+      "quantity": 300.0,
+      "unit": "克",
+      "category": "肉蛋水产"
+    },
+    {
+      "name": "鸡腿",
+      "quantity": 2.0,
+      "unit": "个",
+      "category": "肉蛋水产"
+    },
+    {
+      "name": "鸡胸",
+      "quantity": 1.0,
+      "unit": "块",
+      "category": "肉蛋水产"
+    },
+    {
+      "name": "虾仁",
+      "quantity": 150.0,
+      "unit": "克",
+      "category": "肉蛋水产"
+    },
+    {
+      "name": "米饭",
+      "quantity": 2.0,
+      "unit": "份",
+      "category": "主食"
+    },
+    {
+      "name": "面条",
+      "quantity": 2.0,
+      "unit": "份",
+      "category": "主食"
+    },
+    {
+      "name": "吐司",
+      "quantity": 4.0,
+      "unit": "片",
+      "category": "主食"
+    },
+    {
+      "name": "面粉",
+      "quantity": 1.0,
+      "unit": "袋",
+      "category": "主食"
+    },
+    {
+      "name": "燕麦",
+      "quantity": 1.0,
+      "unit": "袋",
+      "category": "主食"
+    },
+    {
+      "name": "大米",
+      "quantity": 1.0,
+      "unit": "袋",
+      "category": "主食"
+    },
+    {
+      "name": "牛奶",
+      "quantity": 1.0,
+      "unit": "盒",
+      "category": "乳品豆制品"
+    },
+    {
+      "name": "酸奶",
+      "quantity": 2.0,
+      "unit": "杯",
+      "category": "乳品豆制品"
+    },
+    {
+      "name": "豆腐",
+      "quantity": 1.0,
+      "unit": "盒",
+      "category": "乳品豆制品"
+    },
+    {
+      "name": "芝士",
+      "quantity": 4.0,
+      "unit": "片",
+      "category": "乳品豆制品"
+    },
+    {
+      "name": "苹果",
+      "quantity": 2.0,
+      "unit": "个",
+      "category": "水果"
+    },
+    {
+      "name": "香蕉",
+      "quantity": 3.0,
+      "unit": "根",
+      "category": "水果"
+    },
+    {
+      "name": "酱油",
+      "quantity": 1.0,
+      "unit": "瓶",
+      "category": "调味杂货"
+    },
+    {
+      "name": "豆瓣酱",
+      "quantity": 1.0,
+      "unit": "罐",
+      "category": "调味杂货"
+    },
+    {
+      "name": "醋",
+      "quantity": 1.0,
+      "unit": "瓶",
+      "category": "调味杂货"
+    },
+    {
+      "name": "辣椒",
+      "quantity": 1.0,
+      "unit": "袋",
+      "category": "调味杂货"
+    },
+    {
+      "name": "黄油",
+      "quantity": 1.0,
+      "unit": "块",
+      "category": "调味杂货"
+    }
+  ]
+}

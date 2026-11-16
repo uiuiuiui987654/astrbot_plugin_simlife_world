@@ -79,6 +79,21 @@ def add(
     return {"ok": True, "effects": cleaned, "expires_at": expires.isoformat(timespec="seconds")}
 
 
+def relabel(data_dir: Path, persona: str, old_label: str, new_label: str, effects: dict[str, float]) -> bool:
+    """Replace an active effect (found by label) with new effects; adds nothing when none matched."""
+    with LOCK:
+        content = _load(data_dir)
+        active = ((content.get("personas") or {}).get(str(persona)) or {}).get("active") or []
+        for entry in active:
+            if isinstance(entry, dict) and entry.get("label") == old_label:
+                cleaned = {key: round(float(value), 2) for key, value in (effects or {}).items() if key in KEY_LIMITS and float(value or 0) != 0}
+                entry["label"] = str(new_label or "")[:60]
+                entry["effects"] = cleaned or {"mood": 0.0}
+                _save(data_dir, content)
+                return True
+    return False
+
+
 def _active_effects(
     state: dict[str, Any], now: datetime
 ) -> tuple[dict[str, float], bool]:

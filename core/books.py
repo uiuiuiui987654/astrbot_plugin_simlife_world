@@ -261,6 +261,57 @@ def teaser(book: dict[str, Any]) -> str:
     )
 
 
+READING_WORDS = ("看书", "读书", "阅读", "读物", "翻几页", "翻两页", "翻翻书", "书摘", "看小说", "读小说", "接着读", "接着看")
+NOT_READING = ("书店", "挑书", "买书", "图书馆借")
+MINUTES_PER_CHAPTER = 40
+MAX_CHAPTERS_PER_DAY = 3
+
+
+def reading_minutes(plan: Any) -> int:
+    """Minutes the day's schedule spends reading a book (shopping for books doesn't count)."""
+    total = 0
+    timeline = plan.get("timeline") if isinstance(plan, dict) else getattr(plan, "timeline", ())
+    for item in timeline or ():
+        get = item.get if isinstance(item, dict) else lambda key, default="": getattr(item, key, default)
+        activity = str(get("activity", "") or "")
+        if not any(word in activity for word in READING_WORDS) or any(word in activity for word in NOT_READING):
+            continue
+        try:
+            start_h, start_m = str(get("start", "")).split(":")
+            end_h, end_m = str(get("end", "")).split(":")
+            total += max(0, int(end_h) * 60 + int(end_m) - int(start_h) * 60 - int(start_m))
+        except ValueError:
+            continue
+    return total
+
+
+def chapters_for(minutes: int) -> int:
+    if minutes < 20:
+        return 0
+    return min(MAX_CHAPTERS_PER_DAY, max(1, round(minutes / MINUTES_PER_CHAPTER)))
+
+
+def advance_from_schedule(data_dir: Path, persona: str, plan: Any, owned: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Move her book forward by the reading time in a finished day's schedule.
+
+    The book she is in the middle of goes first, otherwise the first owned one she hasn't
+    finished. Returns ``{"title", "from", "to", "finished"}`` or ``None`` when she didn't read.
+    """
+    chapters = chapters_for(reading_minutes(plan))
+    candidates = [book for book in owned if book.get("chapters")]
+    if not chapters or not candidates:
+        return None
+    progress = {str(book.get("id")): get_progress(data_dir, persona, str(book.get("id"))) for book in candidates}
+    open_books = [book for book in candidates if not progress[str(book.get("id"))]["finished"]]
+    if not open_books:
+        return None
+    book = max(open_books, key=lambda item: progress[str(item.get("id"))]["chapter"])
+    before = progress[str(book.get("id"))]["chapter"]
+    total = len(book.get("chapters") or [])
+    result = record_reading(data_dir, persona, str(book.get("id")), min(total, before + chapters), total)
+    return {"title": str(book.get("title") or ""), "from": before, "to": result["chapter"], "finished": result["finished"]}
+
+
 def reading_context(
     activity: str,
     possessions: list[dict[str, Any]],

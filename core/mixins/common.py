@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import re
-import shutil
 from pathlib import Path
 
 from astrbot.api import logger
-from astrbot.api.star import StarTools
+
+from .. import her_name
 
 GROUP_PRIVACY_TERMS = (
     "日程",
@@ -57,6 +57,8 @@ GROUP_OUTPUT_TERMS = (
     "出门",
     "回家",
 )
+# of GROUP_OUTPUT_TERMS: private only when they are about her, not about the person she answers
+GROUP_SELF_TERMS = frozenset(("客厅", "卧室", "厨房", "阳台", "书房", "浴室", "健身房", "在家", "家里", "家中", "公司", "单位", "上班", "下班", "出门", "回家"))
 
 GIVE_INTENT_PATTERNS = (
     re.compile(
@@ -102,11 +104,31 @@ def _clean_gift_item(value: str) -> str:
     return item
 
 
+def pending_gift_note(actions: list[dict]) -> str:
+    """What she knows about things he said he'd give her, told the way she'd see it.
+
+    The panel shows these as buttons, but she lives in the house, not in the panel:
+    the note never mentions windows, buttons or clicking.
+    """
+    names = []
+    for action in actions[:2]:
+        label = str(action.get("label") or "")
+        name = re.sub(r"^把|递给\S*$", "", label).strip()
+        if name and name not in names:
+            names.append(name)
+    what = "、".join(names) if names and names != ["东西"] else "东西"
+    return (
+        f"【还没到手的东西】主人之前说要给你{what}，还没给到你手上。"
+        "想提就像平常一样随口问一句（比如“你说的那个呢”），不提也行；"
+        "不要说观察窗、按钮、面板、点一下这类词。"
+    )
+
+
 def _requested_gift_label(
     text: str,
     known_items: list[str] | None = None,
 ) -> str | None:
-    """识别月月请求递东西的回复，返回观察窗按钮文案。"""
+    """识别她请求递东西的回复，返回观察窗按钮文案。"""
     raw = str(text or "").strip()
     if not raw or GIVE_REQUEST_NEGATED_RE.search(raw):
         return None
@@ -124,28 +146,28 @@ def _requested_gift_label(
         reverse=True,
     ):
         if name in raw:
-            return f"把{name}递给月月"
+            return f"把{name}递给{her_name.get()}"
 
     item = _clean_gift_item(str(match.groupdict().get("item") or ""))
     if item:
-        return f"把{item}递给月月"
+        return f"把{item}递给{her_name.get()}"
 
     prefix = raw[: match.start()]
     for segment in reversed(re.split(r"[，,。.!?！？；;\s]+", prefix)):
         segment = _clean_gift_item(segment)
         segment = re.split(r"(?:在|放|就|正|刚|已经)", segment)[0].strip()
         segment = _clean_gift_item(segment)
-        if segment and segment not in ("我", "你", "他", "她", "月月", "这边", "那边"):
-            return f"把{segment}递给月月"
+        if segment and segment not in ("我", "你", "他", "她", "月月", her_name.get(), "这边", "那边"):
+            return f"把{segment}递给{her_name.get()}"
 
     after = _clean_gift_item(raw[match.end() :])
     if after:
-        return f"把{after[:12]}递给月月"
-    return "把东西递给月月"
+        return f"把{after[:12]}递给{her_name.get()}"
+    return f"把东西递给{her_name.get()}"
 
 
 GROUP_PRIVACY_RULE = (
-    "【群聊隐私硬性规则】当前是群聊。禁止提及、暗示或解释自己的虚拟日程、"
+    "【群聊隐私硬性规则】当前是群聊。禁止提及、暗示或解释自己的日程、"
     "今日计划、具体地点、房间、穿搭、家具和位置变化；也不要提自己正在上班、"
     "下班、出门或回家。只允许自然流露当前生理与心情。不要解释这条规则。"
 )
@@ -322,7 +344,8 @@ def _group_plan_terms(plan) -> set[str]:
     counts: Counter[str] = Counter()
     for text in texts:
         for run in re.findall(r"[\u4e00-\u9fff]+", text):
-            for size in (2, 3, 4):
+            # shorter pieces ("鲸鱼", "画鲸鱼") are too common: they hid every answer about her day
+            for size in (4,):
                 for index in range(0, max(0, len(run) - size + 1)):
                     token = run[index : index + size]
                     if token in _GROUP_PLAN_STOPWORDS:
@@ -341,31 +364,11 @@ def _plugin_version() -> str:
         match = re.search(r"(?m)^version:\s*(\S+)", text)
         return match.group(1).strip() if match else "未知"
     except Exception:
-        logger.debug("[虚拟人生] _plugin_version 出错，已忽略", exc_info=True)
+        logger.debug("[模拟人生] _plugin_version 出错，已忽略", exc_info=True)
         return "未知"
 
 
 PLUGIN_ID = "astrbot_plugin_simlife_world"
-LEGACY_PLUGIN_ID = "astrbot_plugin_virtual_life"
-
-
-def _migrate_legacy_data(data_dir: Path) -> None:
-    """Copy data from the pre-rename plugin id when the new data dir is empty."""
-    try:
-        legacy_dir = StarTools.get_data_dir(LEGACY_PLUGIN_ID)
-        if legacy_dir == data_dir or not legacy_dir.is_dir():
-            return
-        if any(data_dir.iterdir()):
-            return
-        shutil.copytree(legacy_dir, data_dir, dirs_exist_ok=True)
-        logger.info(
-            "[虚拟人生] 已从旧插件标识迁移数据目录 %s -> %s",
-            legacy_dir,
-            data_dir,
-        )
-    except Exception as exc:
-        logger.warning("[虚拟人生] 旧插件数据迁移失败: %s", exc)
-
 
 def _frontend_ui_version() -> str:
     try:
@@ -377,5 +380,5 @@ def _frontend_ui_version() -> str:
         match = re.search(r"app\.js\?v=([^\"'&<>]+)", text)
         return match.group(1).strip() if match else "未知"
     except Exception:
-        logger.debug("[虚拟人生] _frontend_ui_version 出错，已忽略", exc_info=True)
+        logger.debug("[模拟人生] _frontend_ui_version 出错，已忽略", exc_info=True)
         return "未知"

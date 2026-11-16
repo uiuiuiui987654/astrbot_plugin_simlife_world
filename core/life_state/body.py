@@ -6,6 +6,7 @@ from typing import Any
 
 from .base import (
     _activity_minutes,
+    _activity_kind,
     _item_get,
     _minute,
     _plan_day,
@@ -14,6 +15,25 @@ from .base import (
 from .meals import (
     _baking_minutes,
 )
+
+# Gentle movement that leaves nobody sore the next day. Without this, "低强度拉伸缓解腿酸"
+# counted as exercise, made her sore again the next day, and the next plan scheduled more
+# stretching for it: she had sore legs for a week straight.
+LIGHT_MOVEMENT = ("拉伸", "低强度", "缓解", "舒展", "放松", "慢走", "散步", "冥想", "泡沫轴")
+HARD_MOVEMENT = ("跑", "力量", "核心", "撸铁", "深蹲", "hiit", "HIIT", "爬山", "游泳", "球", "训练", "器械")
+
+
+def _strenuous_minutes(plan: Any) -> int:
+    """Exercise minutes that can make muscles sore (light stretching and walks don't)."""
+    total = 0
+    for item in _timeline(plan):
+        activity = str(_item_get(item, "activity", "") or "")
+        if _activity_kind(activity, str(_item_get(item, "state", "") or "")) != "exercise":
+            continue
+        if any(word in activity for word in LIGHT_MOVEMENT) and not any(word in activity for word in HARD_MOVEMENT):
+            continue
+        total += max(0, _minute(_item_get(item, "end")) - _minute(_item_get(item, "start")))
+    return total
 
 
 def _recent_overtraining_days(
@@ -105,7 +125,7 @@ def _exercise_yesterday(
             day = date.fromisoformat(_plan_day(item)[:10])
         except (TypeError, ValueError):
             continue
-        if day == previous_day and _activity_minutes(item, 24 * 60, "exercise") >= 20:
+        if day == previous_day and _strenuous_minutes(item) >= 20:
             return True
     return False
 

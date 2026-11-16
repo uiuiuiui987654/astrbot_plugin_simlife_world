@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -194,6 +195,55 @@ def add(
             state["events"] = events[-60:]
             _save(data_dir, content)
     return snapshot(data_dir, persona, now=moment)
+
+
+CHAT_DAILY_CAP = 8
+CHAT_REASON = "私聊聊天"
+HURT_POINTS = 3
+WARM = re.compile(r"谢谢|谢啦|辛苦了|想你|喜欢你|爱你|晚安|早安|抱抱|摸摸|乖|好厉害|真棒|好看|好可爱|陪你|别累着|早点休息")
+IDLE = re.compile(r"^(?:嗯+|哦+|噢+|好+|行|ok|OK|收到|知道了|哈+|[。.！!？?~～…]+)$")
+
+
+def note_chat(data_dir: Path, persona: str, text: str, *, hurt: bool = False, now: datetime | None = None) -> int:
+    """Points for one of his private messages; returns the change.
+
+    Chatting every day on QQ used to earn nothing — only panel taps did — so after nine days
+    of daily chats the score was still 71 and every reply was told "你们还比较生疏". A real
+    exchange is +1 (a warm one +2), at most ``CHAT_DAILY_CAP`` a day; a harsh one costs a little.
+    """
+    message = str(text or "").strip()
+    if not message or message.startswith("/"):
+        return 0
+    moment = now or datetime.now()
+    day = moment.date().isoformat()
+    if hurt:
+        with LOCK:
+            content = _load(data_dir)
+            state = content.setdefault("personas", {}).setdefault(str(persona), {"score": 0, "events": [], "milestones": [], "first_seen": day})
+            before = int(state.get("score") or 0)
+            state["score"] = max(0, before - HURT_POINTS)
+            events = state.get("events") or []
+            events.append({"at": moment.isoformat(timespec="seconds"), "points": state["score"] - before, "reason": "被说了重话"})
+            state["events"] = events[-60:]
+            _save(data_dir, content)
+        return int(state["score"]) - before
+    if IDLE.match(message) or len(message) < 3:
+        return 0
+    with LOCK:
+        content = _load(data_dir)
+        state = content.get("personas", {}).get(str(persona), {})
+        used = int(state.get("chat_today") or 0) if str(state.get("chat_date") or "") == day else 0
+    if used >= CHAT_DAILY_CAP:
+        return 0
+    points = min(CHAT_DAILY_CAP - used, 2 if WARM.search(message) else 1)
+    before = snapshot(data_dir, persona, now=moment)["score"]
+    after = add(data_dir, persona, points, CHAT_REASON, now=moment)["score"]
+    with LOCK:
+        content = _load(data_dir)
+        state = content.setdefault("personas", {}).setdefault(str(persona), {})
+        state["chat_date"], state["chat_today"] = day, used + points
+        _save(data_dir, content)
+    return after - before
 
 
 def format_status(data_dir: Path, persona: str) -> str:

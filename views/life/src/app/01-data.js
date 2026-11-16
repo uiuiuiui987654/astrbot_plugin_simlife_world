@@ -13,19 +13,29 @@
         state.lastFetchErrorAt = 0;
         if (data.ok && data.persona) state.persona = data.persona;
         try {
+          applyHerName();
+        } catch (error) {
+          console.error('[模拟人生] her name update failed', error);
+        }
+        try {
           checkDeliveryArrivals(data.deliveries || []);
         } catch (error) {
-          console.error('[VirtualLife] delivery check failed', error);
+          console.error('[模拟人生] delivery check failed', error);
         }
         try {
           checkAffectionLevel(data.affection || {});
         } catch (error) {
-          console.error('[VirtualLife] affection level check failed', error);
+          console.error('[模拟人生] affection level check failed', error);
+        }
+        try {
+          renderUpgradeNotice(data.notices || []);
+        } catch (error) {
+          console.error('[模拟人生] upgrade notice render failed', error);
         }
         try {
           renderPendingActions(data.pending_actions);
         } catch (error) {
-          console.error('[VirtualLife] pending actions render failed', error);
+          console.error('[模拟人生] pending actions render failed', error);
         }
         render();
       })
@@ -47,6 +57,32 @@
     toast.classList.remove('hidden');
     clearTimeout(showToast.timer);
     showToast.timer = setTimeout(function () { toast.classList.add('hidden'); }, 3200);
+  }
+
+  // "What changed" note after an upgrade; shown until dismissed once.
+  function renderUpgradeNotice(notes) {
+    var box = $('upgrade-notice');
+    if (!box) return;
+    if (!notes.length || state.upgradeNoticeClosed) {
+      box.hidden = true;
+      return;
+    }
+    $('upgrade-notice-text').innerHTML = notes.map(function (note) {
+      return '<p>' + escapeHtml(note).replace(/\n/g, '<br>') + '</p>';
+    }).join('');
+    box.hidden = false;
+    if (!box.dataset.bound) {
+      box.dataset.bound = '1';
+      $('upgrade-notice-close').addEventListener('click', function () {
+        state.upgradeNoticeClosed = true;
+        box.hidden = true;
+        fetch('/api/notice/dismiss', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ persona: state.persona || '' })
+        }).catch(function () {});
+      });
+    }
   }
 
   function renderPendingActions(actions) {
@@ -74,14 +110,14 @@
       items.map(function (action) {
       var id = escapeHtml(action.id || '');
       var source = String(action.source || '').trim();
-      var labelText = action.label || '把东西递给月月';
+      var labelText = action.label || ('把东西递给' + herName());
       var kind = String(action.kind || 'gift');
       var hint = source
         ? ('来自：' + source)
         : (kind === 'money'
-          ? '填写金额后给月月钱'
+          ? ('填写金额后给' + herName() + '钱')
           : kind === 'wish'
-            ? '点击实现月月的愿望'
+            ? ('点击实现' + herName() + '的愿望')
             : '点击把东西递过去');
       var ariaLabel = labelText + '，' + hint;
       var control = '';
@@ -91,7 +127,7 @@
           '<span class="pending-action-label">' + escapeHtml(labelText) + '</span>' +
           '<input type="number" class="pending-money-input" min="1" step="1" ' +
           'max="100000" value="' + (suggested > 0 ? suggested : '') + '" ' +
-          'placeholder="填写金额" aria-label="给月月的金额">' +
+          ('placeholder="填写金额" aria-label="给' + herName() + '的金额">') +
           '<button type="button" class="pending-action-btn" data-pending-kind="money" ' +
           'data-pending-id="' + id + '" title="' + escapeHtml(hint) + '" ' +
           'aria-label="' + escapeHtml(ariaLabel) + '">给</button>';
@@ -120,7 +156,7 @@
         var input = item ? item.querySelector('.pending-money-input') : null;
         var amount = input ? Number(input.value) : 0;
         if (kind === 'money' && (!amount || amount <= 0)) {
-          showToast('先填写要给月月的金额');
+          showToast(('先填写要给' + herName() + '的金额'));
           if (input) input.focus();
           return;
         }
@@ -191,12 +227,12 @@
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '操作失败');
         if (data.kind === 'money') {
-          showToast('已给月月 ' + data.amount + ' 元');
+          showToast(('已给' + herName() + ' ') + data.amount + ' 元');
           fetchState();
           return;
         }
         if (data.kind === 'wish') {
-          showToast('已实现月月的愿望');
+          showToast(('已实现' + herName() + '的愿望'));
           fetchState();
           return;
         }
@@ -211,7 +247,7 @@
         showToast(error && error.message ? error.message : '操作失败');
         if (button) {
           button.disabled = false;
-          button.textContent = originalText || '把东西递给月月';
+          button.textContent = originalText || ('把东西递给' + herName());
         }
         fetchState();
       });

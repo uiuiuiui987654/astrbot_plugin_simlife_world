@@ -533,7 +533,7 @@
       ' 分</span></div><p>' + escapeHtml(taste.comment || '') + '</p>';
     $('cook-serve').classList.remove('hidden');
     $('cook-serve').disabled = false;
-    $('cook-serve').textContent = '点这道菜，叫月月来吃饭';
+    $('cook-serve').textContent = ('点这道菜，叫' + herName() + '来吃饭');
     $('cook-reply').classList.add('hidden');
     $('cook-reply').textContent = '';
     var card = $('cook-result-card');

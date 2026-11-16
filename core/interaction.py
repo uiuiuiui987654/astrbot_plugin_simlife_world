@@ -195,7 +195,7 @@ def _message_time(item: dict[str, Any]) -> datetime | None:
         return None
 
 
-PROACTIVE_NOTE_RE = re.compile(r"^(?:（你主动发起的消息）|\[系统任务[:：])")
+PROACTIVE_NOTE_RE = re.compile(r"^(?:（这条是你自己主动发的）|（你主动发起的消息）|\[系统任务[:：])")
 
 
 def _is_proactive_note(text: str) -> bool:
@@ -367,7 +367,7 @@ class InteractionService:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(str(time.time()), encoding="utf-8")
         except OSError:
-            logger.warning("[虚拟人生] 无法记录已处理互动 id=%s", request_id)
+            logger.warning("[模拟人生] 无法记录已处理互动 id=%s", request_id)
 
     def _sent_path(self, request_id: str) -> Path | None:
         root = self.root()
@@ -387,7 +387,7 @@ class InteractionService:
         except FileExistsError:
             return False
         except OSError:
-            logger.warning("[虚拟人生] 无法创建互动发送标记 id=%s", request_id)
+            logger.warning("[模拟人生] 无法创建互动发送标记 id=%s", request_id)
             return True
         os.close(descriptor)
         return True
@@ -416,7 +416,7 @@ class InteractionService:
                 continue
             if self._is_handled(request_id):
                 logger.warning(
-                    "[虚拟人生] 丢弃已处理过的重复互动请求 id=%s file=%s",
+                    "[模拟人生] 丢弃已处理过的重复互动请求 id=%s file=%s",
                     request_id,
                     path.name,
                 )
@@ -425,7 +425,7 @@ class InteractionService:
             if request_id in seen_ids:
                 # 同一请求被重复写入（例如窗口重试）时只处理一次。
                 logger.warning(
-                    "[虚拟人生] 丢弃重复互动请求文件 id=%s file=%s",
+                    "[模拟人生] 丢弃重复互动请求文件 id=%s file=%s",
                     request_id,
                     path.name,
                 )
@@ -470,7 +470,7 @@ class InteractionService:
             return False
         if self._is_handled(request_id):
             logger.info(
-                "[虚拟人生] 互动已处理过，忽略重复认领 id=%s", request_id
+                "[模拟人生] 互动已处理过，忽略重复认领 id=%s", request_id
             )
             return False
         processing = directory / ".processing"
@@ -1028,7 +1028,7 @@ class InteractionService:
                 + schedule_block
                 + furniture_block
                 + f"【观察窗游戏结果】主人刚和你玩了{game_name}，{outcome}{score_text}。\n"
-                "请以月月的身份，用她自己的口吻自然说一句赛后反应，"
+                "请用你自己的口吻自然说一句赛后反应，"
                 "不要复述固定台词，不要把主人写成你，也不要写成系统公告。\n"
                 '只输出 JSON，不要多余文字：'
                 '{"speech":"你的赛后反应（1-2 句，口语）","mood":"一个词的当前心情"}'
