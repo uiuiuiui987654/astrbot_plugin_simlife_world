@@ -12,6 +12,7 @@ import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+from . import timeutil, together
 from .models import DailyPlan, ProactiveWindow, TimelineItem, minute_of_day
 
 MIN_DURATION = 5
@@ -33,6 +34,7 @@ def insert_activity(
     state: str = "available",
     availability: str = "normal",
     defer_transit: bool = True,
+    segment_id: str = "",
 ) -> DailyPlan:
     """从 ``moment`` 起插入一段活动，返回校验通过的新计划。
 
@@ -114,8 +116,9 @@ def insert_activity(
                 suffix_id = f"{base}{extra}"
             suffix = replace(last, id=suffix_id, start=_clock(end))
 
-    segment_id = f"it-{uuid.uuid4().hex[:8]}"
-    while segment_id in taken:
+    if segment_id and segment_id in taken:
+        raise ValueError("日程片段标识已存在")
+    while not segment_id or segment_id in taken:
         segment_id = f"it-{uuid.uuid4().hex[:8]}"
     segment = TimelineItem(
         id=segment_id,
@@ -190,10 +193,7 @@ def insert_garage_trip(
             )
             absorbed_walk = True
             break
-    try:
-        eta = datetime.fromisoformat(str(trip.get("eta")))
-    except (TypeError, ValueError):
-        eta = started + timedelta(minutes=90)
+    eta = timeutil.parse(trip.get("eta"), started) or started + timedelta(minutes=90)
     minutes = max(
         5,
         min(240, int(round((eta - started).total_seconds() / 60))),
@@ -214,6 +214,50 @@ def insert_garage_trip(
         availability="low",
         defer_transit=not absorbed_walk,
     )
+
+
+DRIVE_MINUTES = 30
+
+
+def insert_drive_outing(
+    plan: DailyPlan,
+    leave: datetime,
+    destination: str,
+    *,
+    driver: str = "master",
+    stay_minutes: int = 120,
+    drive_minutes: int = DRIVE_MINUTES,
+) -> DailyPlan:
+    """把一次开车出门（去程、在那儿、回程）排进当天的时间线，不经过模型。
+
+    和车库里「选目的地、选谁开车」是同一件事，只是定在今天稍后的某个时间。
+    她那段时间在睡觉、或者回到家已经过了零点时抛 ``ValueError``。
+    """
+    destination = str(destination or "").strip()
+    if not destination:
+        raise ValueError("目的地不能为空")
+    stay = max(MIN_DURATION, min(MAX_DURATION, int(stay_minutes)))
+    drive = max(MIN_DURATION, min(120, int(drive_minutes)))
+    start = leave.hour * 60 + leave.minute
+    end = start + drive + stay + drive
+    if end > 24 * 60:
+        raise ValueError("这样回到家已经过了零点，早点出发或者少待一会儿")
+    for item in plan.timeline:
+        if minute_of_day(item.start) < end and minute_of_day(item.end) > start and str(item.state or "") == "sleep":
+            raise ValueError(f"{item.start}-{item.end} 她在睡觉，换个时间")
+    owner = driver == "master"
+    legs = (
+        (drive, f"主人开车载她去{destination}" if owner else f"自己开车去{destination}", "路上", "transit", "low"),
+        (stay, together.outing(destination, plan.date, owner=owner), destination, "available", "normal"),
+        (drive, f"主人开车载她从{destination}回家" if owner else f"自己开车从{destination}回家", "路上", "transit", "low"),
+    )
+    moment = leave
+    for minutes, activity, location, state, availability in legs:
+        plan = insert_activity(
+            plan, moment, minutes, activity, location, state=state, availability=availability, defer_transit=False
+        )
+        moment += timedelta(minutes=minutes)
+    return plan
 
 
 def insert_garage_return(

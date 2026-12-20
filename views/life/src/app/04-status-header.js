@@ -2,7 +2,7 @@
     var data = state.data;
     var pageParams = new URLSearchParams(window.location.search);
     if (pageParams.get('time') && data && data.now_time) return data.now_time;
-    var now = new Date();
+    var now = serverNow();
     return [now.getHours(), now.getMinutes(), now.getSeconds()]
       .map(function (n) { return String(n).padStart(2, '0'); })
       .join(':');
@@ -33,173 +33,37 @@
     if (old) old.remove();
   }
 
-  function renderNeedPills(needs) {
-    var root = $('need-pills');
-    if (!root) return;
-    if (!needs || typeof needs !== 'object') {
-      root.innerHTML = '';
-      return;
+  function describeCondition(data) {
+    var n = data.needs || {};
+    var health = (data.health || {}).status;
+    var feeling = [];
+    var sensations = [];
+    if (n.sick || health === 'sick' || n.fever) sensations.push(n.illness_label || '身体不太舒服');
+    else if (n.recovering || health === 'recovering') sensations.push('身体还在恢复');
+    else if (n.health != null && n.health < 55) sensations.push('身体有点不舒服');
+    if (data.now && data.now.state === 'sleep') {
+      feeling.push('正在睡觉');
+    } else {
+      if (n.mood != null) feeling.push(n.mood < 55 ? '心情有些低落' : n.mood >= 75 ? '心情很好' : '心情平静');
+      if (n.energy != null) feeling.push(n.energy < 50 ? '有点累了' : n.energy >= 75 ? '精神很好' : '精神还不错');
+      if (n.hydration != null && n.hydration < 50) sensations.push(n.hydration < 35 ? '很渴' : '有点口渴');
+      if (n.satiety != null && n.satiety < 50) sensations.push('肚子有点饿');
+      if (n.hygiene != null && n.hygiene < 45) sensations.push('想洗个澡');
     }
-    var meta = [
-      ['energy', '⚡', '精力'],
-      ['satiety', '🍚', '饱腹'],
-      ['hydration', '💧', '水分'],
-      ['hygiene', '🫧', '清洁'],
-      ['mood', '🙂', '心情'],
-      ['willingness', '✨', '意愿'],
-      ['health', '❤️', '健康']
-    ];
-    var labels = needs.labels || {};
-    var html = '';
-    meta.forEach(function (item) {
-      var value = Number(needs[item[0]]);
-      if (isNaN(value)) return;
-      var label = String(labels[item[0]] || '');
-      html += '<span class="need-pill ' + item[0] + '" title="' +
-        escapeHtml(item[2] + (label ? ' · ' + label : '')) + '">' +
-        item[1] + ' ' + Math.round(value) + '</span>';
-    });
-    if (needs.sick) {
-      var sickTitle = String(needs.illness_label || '生病中') +
-        (needs.sick_days > 1 ? ' · 第 ' + Math.round(Number(needs.sick_days)) + ' 天' : '') +
-        (Array.isArray(needs.symptoms) && needs.symptoms.length
-          ? ' · ' + needs.symptoms.join('、')
-          : '');
-      html += '<span class="need-pill sick" title="' + escapeHtml(sickTitle) + '">🤒 生病</span>';
-    } else if (needs.recovering) {
-      var recoverTitle = '恢复期' +
-        (needs.sick_days > 1 ? ' · 病程第 ' + Math.round(Number(needs.sick_days)) + ' 天' : '') +
-        (needs.recovery_days_left ? ' · 预计还需 ' + Math.round(Number(needs.recovery_days_left)) + ' 天' : '') +
-        (Array.isArray(needs.symptoms) && needs.symptoms.length
-          ? ' · ' + needs.symptoms.join('、')
-          : '');
-      html += '<span class="need-pill recovering" title="' + escapeHtml(recoverTitle) + '">🤒 恢复期</span>';
-    }
-    if (needs.weak_constitution) {
-      html += '<span class="need-pill weak" title="' +
-        escapeHtml('最近30天生病 ' + Math.round(Number(needs.recent_illness_days || 0)) + ' 天，身体底子有点虚') +
-        '">🫀 体虚</span>';
-    }
-    if (needs.social_hangover_yesterday) {
-      html += '<span class="need-pill social-hangover" title="' +
-        escapeHtml('昨天聊得太久，今天还有点没缓过来') +
-        '">😮‍💨 社交后劲</span>';
-    }
-    if (needs.need_solitude) {
-      html += '<span class="need-pill social-low" title="' +
-        escapeHtml('今天聊得太久，社交电量用完了，想安静待会儿') +
-        '">🔋 社交电量低</span>';
-    }
-    if (needs.socially_satisfied) {
-      html += '<span class="need-pill social-satisfied" title="' +
-        escapeHtml('最近 7 天和朋友见得挺多，心里踏实') +
-        '">🫂 社交满足</span>';
-    }
-    if (needs.evening_sleepiness) {
-      html += '<span class="need-pill evening-sleepiness" title="' +
-        escapeHtml('这个点有点困了，想早点睡') + '">🌙 困了</span>';
-    }
-    if (needs.morning_grogginess && !needs.morning_grogginess_relief) {
-      html += '<span class="need-pill morning-grogginess" title="' +
-        escapeHtml('昨晚没睡够，早上有点懵') + '">🥱 没睡醒</span>';
-    }
-    if (needs.afternoon_dip && !needs.afternoon_dip_relief) {
-      html += '<span class="need-pill afternoon-dip" title="' +
-        escapeHtml('午后有点犯困，效率不太高') + '">😴 午后犯困</span>';
-    }
-    if (needs.good_sleep_streak) {
-      var earlySleepDays = Math.max(0, Math.round(Number(needs.good_sleep_days_7d || 0)));
-      var earlySleepTitle = earlySleepDays > 0
-        ? '最近 7 天有 ' + earlySleepDays + ' 天睡得比较早，作息在往好的方向走'
-        : '连续几天睡得不晚，作息在往好的方向走';
-      html += '<span class="need-pill good-sleep" title="' +
-        escapeHtml(earlySleepTitle) + '">🌙 早睡</span>';
-    }
-    var debt = Number(needs.sleep_debt_minutes);
-    if (!isNaN(debt) && debt >= 60) {
-      var debtHours = (debt / 60).toFixed(1);
-      html += '<span class="need-pill debt" title="' +
-        escapeHtml('睡眠债 · 约 ' + debtHours + ' 小时') + '">💤 ' +
-        debtHours + 'h</span>';
-    }
-    var discomfort = Number(needs.discomfort_count);
-    if (!isNaN(discomfort) && discomfort >= 2) {
-      var discomfortNames = [];
-      if (needs.eye_strain) discomfortNames.push('眼睛酸');
-      if (needs.muscle_soreness) discomfortNames.push('肌肉酸痛');
-      if (needs.nap_inertia) discomfortNames.push('午睡发懵');
-      if (needs.stomach_discomfort) discomfortNames.push('肠胃不适');
-      if (needs.late_meal) discomfortNames.push('夜宵胃胀');
-      if (needs.breakfast_skipped) discomfortNames.push('没吃早饭');
-      if (needs.commute_fatigue) discomfortNames.push('通勤疲劳');
-      if (needs.bad_weather_commute) discomfortNames.push('雨天通勤');
-      if (needs.dehydration_headache) discomfortNames.push('缺水头痛');
-      if (needs.sunburn) discomfortNames.push('晒伤');
-      if (needs.sunburn_aftermath) discomfortNames.push('晒伤未退');
-      if (needs.reading_fatigue) discomfortNames.push('看书眼酸');
-      if (needs.tooth_sensitivity) discomfortNames.push('牙齿酸');
-      if (needs.body_odor) discomfortNames.push('身上有味道');
-      if (needs.stiff_neck) discomfortNames.push('肩颈发僵');
-      if (needs.overtraining) discomfortNames.push('运动过量');
-      if (needs.overtraining_yesterday) discomfortNames.push('昨天练太狠');
-      if (needs.afternoon_dip) discomfortNames.push('午后犯困');
-      if (needs.pollen_allergy) discomfortNames.push('花粉过敏');
-      var discomfortSeverity = discomfort >= 5
-        ? ' discomfort-high'
-        : (discomfort >= 3 ? ' discomfort-mid' : '');
-      html += '<span class="need-pill discomfort' + discomfortSeverity + '" title="' +
-        escapeHtml('不适 · ' + discomfortNames.join('、')) + '">🩹 ' +
-        Math.round(discomfort) + '</span>';
-    }
-    root.innerHTML = html;
+    return feeling.concat(sensations).join('，');
   }
 
   function renderCompactStatus(data) {
     var brief = $('status-brief');
-    var dot = $('status-dot');
     if (!brief) return;
-    var now = data.now || null;
-    var needs = data.needs || {};
-    var labels = needs.labels || {};
-    var money = data.money || {};
-    var affection = data.affection || {};
-    var kind = now ? now.kind : 'home';
-    var parts = [
-      kind === 'outside' ? '外出' : kind === 'transit' ? '路上' : '在家',
-      '精力 ' + Number(needs.energy == null ? 0 : needs.energy),
-      '饱腹 ' + Number(needs.satiety == null ? 0 : needs.satiety),
-      '心情 ' + Number(needs.mood == null ? 0 : needs.mood)
-    ];
-    var balance = Number(money.balance);
-    if (!isNaN(balance)) parts.push('💰 ' + balance);
-    var score = Number(affection.score);
-    if (!isNaN(score)) parts.push('💗 ' + (affection.level || '') + ' ' + score);
-    var lowNeeds = [
-      ['精力', needs.energy], ['饱腹', needs.satiety],
-      ['水分', needs.hydration], ['心情', needs.mood],
-      ['健康', needs.health], ['清洁', needs.hygiene]
-    ].filter(function (item) {
-      return item[1] != null && Number(item[1]) < 30;
-    });
-    if (lowNeeds.length) {
-      parts.push('⚠️ ' + lowNeeds.slice(0, 2).map(function (item) {
-        return item[0];
-      }).join('、') + '偏低');
-      brief.title = '需要关注：' + lowNeeds.map(function (item) {
-        return item[0] + ' ' + Math.round(Number(item[1]));
-      }).join('、');
-    } else {
-      brief.title = '查看完整状态';
-    }
-    brief.textContent = parts.join(' · ');
-    if (dot) {
-      dot.className = 'status-dot ' + (
-        kind === 'outside' ? 'outside' : kind === 'transit' ? 'transit' : 'home'
-      ) + (lowNeeds.length ? ' warning' : '');
-    }
-    if (!$('status-modal').classList.contains('hidden')) {
-      renderStatusModal();
-    }
+    var dot = $('status-dot');
+    var kind = (data.now || {}).kind || 'home';
+    var place = kind === 'outside' ? '外出' : kind === 'transit' ? '路上' : '在家';
+    var condition = describeCondition(data);
+    brief.textContent = [place, condition].filter(Boolean).join(' · ');
+    brief.title = condition || '查看完整状态';
+    if (dot) dot.className = 'status-dot ' + kind;
+    if (!$('status-modal').classList.contains('hidden')) renderStatusModal();
   }
 
   function statusMetric(label, value) {
@@ -207,145 +71,22 @@
       '</small><b>' + escapeHtml(String(value)) + '</b></div>';
   }
 
-  function statusMeter(label, value, desc) {
-    var number = Number(value);
-    var percent = isNaN(number) ? 0 : Math.max(0, Math.min(100, number));
-    var tone = percent >= 70 ? 'good' : percent >= 40 ? 'mid' : 'low';
-    return '<div class="status-meter"><div class="status-meter-head"><small>' +
-      escapeHtml(label) + '</small><b>' +
-      (isNaN(number) ? '--' : Math.round(number) + ' · ' + (desc || '')) +
-      '</b></div><div class="status-meter-bar"><span class="' + tone +
-      '" style="width:' + percent + '%"></span></div></div>';
-  }
-
-  function trendRangeDays() {
-    var value = Number(state.statusTrendRange);
-    return [7, 14, 30].indexOf(value) >= 0 ? value : 7;
-  }
-
-  function exportStatusTrend() {
-    var metric = state.statusTrendMetric || 'mood';
-    var labels = { mood: '心情', energy: '精力', satiety: '饱腹', hydration: '水分', health: '健康' };
-    var range = trendRangeDays();
-    var rows = ((state.data && state.data.mood_history) || []).slice(-range);
-    if (!rows.length) {
-      showToast('还没有可导出的记录');
-      return;
-    }
-    var day = new Date().toISOString().slice(0, 10);
-    var lines = ['日期,' + labels[metric]];
-    rows.forEach(function (entry) {
-      var value = entry[metric] == null ? '' : entry[metric];
-      lines.push(String(entry.date || '') + ',' + value);
-    });
-    var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
-      type: 'text/csv;charset=utf-8'
-    });
-    var url = URL.createObjectURL(blob);
-    var link = document.createElement('a');
-    link.href = url;
-    link.download = '虚拟人生-' + labels[metric] + '-' + day + '.csv';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-    showToast('状态趋势已导出');
-  }
-
-  function statusTrend(history) {
-    var metric = state.statusTrendMetric || 'mood';
-    var range = trendRangeDays();
-    var labels = { mood: '心情', energy: '精力', satiety: '饱腹', hydration: '水分', health: '健康' };
-    var switchHtml = '<div class="status-trend-switch">' + [
-      ['mood', '心情'], ['energy', '精力'], ['satiety', '饱腹'], ['hydration', '水分'], ['health', '健康']
-    ].map(function (item) {
-      return '<button type="button" data-status-metric="' + item[0] + '"' +
-        (metric === item[0] ? ' class="active"' : '') + '>' + item[1] + '</button>';
-    }).join('') + '</div>';
-    var rangeHtml = '<div class="status-trend-range">' + [7, 14, 30].map(function (days) {
-      return '<button type="button" data-status-range="' + days + '"' +
-        (range === days ? ' class="active"' : '') + '>' + days + '天</button>';
-    }).join('') + '</div>';
-    var exportHtml = '<button type="button" class="status-trend-export" ' +
-      'data-status-export="1">导出</button>';
-    var entries = (history || []).filter(function (entry) {
-      return entry && entry[metric] != null;
-    }).slice(-range);
-    var head = '<div class="status-trend-head"><small>最近 ' + range + ' 天' +
-      labels[metric] + '</small><div class="status-trend-controls">' +
-      switchHtml + rangeHtml + exportHtml + '</div></div>';
-    if (!entries.length) {
-      return '<div class="status-trend metric-' + metric + '">' + head +
-        '<p class="memory-empty">还没有这项记录。</p></div>';
-    }
-    var width = 100;
-    var height = 34;
-    var values = entries.map(function (entry) {
-      return Math.max(0, Math.min(100, Number(entry[metric]) || 0));
-    });
-    var average = values.reduce(function (sum, value) {
-      return sum + value;
-    }, 0) / values.length;
-    var points = values.map(function (value, index) {
-      var x = entries.length === 1 ? width / 2 : index / (entries.length - 1) * width;
-      var y = height - value / 100 * height;
-      return x.toFixed(1) + ',' + y.toFixed(1);
-    }).join(' ');
-    var averageY = (height - average / 100 * height).toFixed(1);
-    var last = entries[entries.length - 1];
-    var latest = Number(values[values.length - 1]).toFixed(0);
-    var delta = Number(values[values.length - 1]) - Number(values[0]);
-    var deltaText = (delta >= 0 ? '+' : '') + delta.toFixed(0);
-    return '<div class="status-trend metric-' + metric + '">' + head +
-      '<div class="status-trend-value">' + latest +
-      '<small>平均 ' + average.toFixed(0) + ' · 较起点 ' + deltaText + '</small></div>' +
-      '<svg viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none">' +
-      '<line class="status-trend-average" x1="0" y1="' + averageY +
-      '" x2="100" y2="' + averageY + '"/>' +
-      '<polyline points="' + points + '"/></svg>' +
-      '<div class="status-trend-dates"><span>' +
-      escapeHtml(String(entries[0].date || '').slice(5)) + '</span><span>' +
-      escapeHtml(String(last.date || '').slice(5)) + '</span></div></div>';
-  }
-
-  function statusLowTips(needs) {
-    var checks = [
-      ['energy', '精力偏低，去床上休息一会儿。'],
-      ['satiety', '饱腹偏低，去厨房吃点东西。'],
-      ['hydration', '水分偏低，去冰箱拿点喝的。'],
-      ['mood', '心情偏低，去阳台或咖啡馆散散心。'],
-      ['health', '健康偏低，记得按时吃饭和休息。'],
-      ['hygiene', '清洁偏低，去浴室洗漱一下。']
-    ];
-    var tips = checks.filter(function (item) {
-      return needs[item[0]] != null && Number(needs[item[0]]) < 30;
-    }).map(function (item) {
-      return item[1];
-    });
-    if (!tips.length) return '';
-    return '<div class="status-low-tips"><h5>需要关注</h5>' +
-      tips.map(function (tip) {
-        return '<p>' + escapeHtml(tip) + '</p>';
-      }).join('') + '</div>';
-  }
-
   function renderStatusModal() {
     var body = $('status-modal-body');
     if (!body) return;
     var data = state.data || {};
     var now = data.now || null;
-    var needs = data.needs || {};
-    var labels = needs.labels || {};
-    var money = data.money || {};
+    var condition = describeCondition(data);
     var affection = data.affection || {};
     var userState = data.user_state || {};
     var html = '<div class="status-hero"><div><small>现在</small><b>' +
       escapeHtml(now ? (now.activity || '自由时间') : '今日还没有日程') +
       '</b><span>' + escapeHtml(now ? (now.location || '未知') : '等待生成') +
-      '</span></div><div class="status-hero-side">' +
+      '</span>' + (condition ? '<span class="status-feeling">' + escapeHtml(condition) + '</span>' : '') +
+      '</div><div class="status-hero-side">' +
       (userState.sleeping ? '<span class="status-sleep">主人在睡</span>' : '') +
-      '<span>' + escapeHtml(now ? (AVAIL_LABEL[now.availability] || now.availability || '--') : '--') +
-      ' 可打扰度</span></div></div>';
+      '<span>' + escapeHtml(now ? ({ blocked: '暂时别打扰', low: '回消息会慢些', normal: '可以聊几句', high: '现在有空' }[now.availability] || '') : '') +
+      '</span></div></div>';
     var weather = data.weather || {};
     var outfit = data.outfit || {};
     var weatherText = weather.condition
@@ -364,30 +105,13 @@
     }).join('') + '</div>';
     var timelineItems = data.timeline || [];
     if (timelineItems.length) {
-      var planCounts = { home: 0, outside: 0, transit: 0, sleep: 0 };
-      var planMinutes = 0;
-      timelineItems.forEach(function (item) {
-        if (planCounts[item.kind] != null) planCounts[item.kind] += 1;
-        planMinutes += Math.max(
-          0,
-          Number(item.end_min || 0) - Number(item.start_min || 0)
-        );
+      var next = timelineItems.find(function (item) {
+        return data.now && item.start === data.now.end;
       });
-      html += '<div class="status-plan-summary clickable" ' +
-        'data-status-plan="1" role="button" tabindex="0" ' +
-        'title="查看今日日程"><small>今日日程</small><b>' +
-        timelineItems.length + ' 段</b><span>在家 ' + planCounts.home +
-        ' · 外出 ' + planCounts.outside + ' · 路上 ' + planCounts.transit +
-        ' · 共 ' + Math.round(planMinutes / 60 * 10) / 10 + ' 小时</span>' +
-        (data.now
-          ? '<span class="status-plan-now">现在：' +
-            escapeHtml(data.now.activity || '一段日程') +
-            (data.now.location
-              ? ' · ' + escapeHtml(data.now.location)
-              : '') +
-            '</span>'
-          : '') +
-        '</div>';
+      html += '<div class="status-plan-summary clickable" data-status-plan="1" role="button" tabindex="0">' +
+        '<small>今日日程</small><b>' + (next
+          ? '接下来 · ' + escapeHtml(next.start + ' ' + next.activity)
+          : '查看完整日程') + '</b></div>';
     }
     var outfitItems = outfit.items || [];
     if (outfitItems.length) {
@@ -453,47 +177,6 @@
           return '<span>' + escapeHtml(text) + '</span>';
         }).join('') + '</div></div>';
     }
-    var walletInfo = data.wallet || {};
-    if (walletInfo.balance != null) {
-      var walletBalance = Math.round(Number(walletInfo.balance) * 100) / 100;
-      var walletGoal = walletInfo.goal;
-      var walletGoalHtml = '';
-      if (walletGoal && Number(walletGoal.target || 0) > 0) {
-        var walletTarget = Number(walletGoal.target);
-        var walletProgress = Number(
-          walletGoal.progress == null ? walletBalance : walletGoal.progress
-        );
-        var walletPercent = Math.max(0, Math.min(100, Math.round(
-          walletProgress / walletTarget * 100
-        )));
-        var walletAchieved = Boolean(walletGoal.achieved) ||
-          walletProgress >= walletTarget;
-        walletGoalHtml = '<span> · 目标 ' +
-          escapeHtml(String(walletGoal.name || '')) + ' ' +
-          Math.round(walletProgress) + '/' +
-          Math.round(walletTarget) +
-          (walletAchieved
-            ? ' · 已达成'
-            : ' · 还差 ' + Math.round(walletTarget - walletProgress)) +
-          '</span>' +
-          '<div class="status-wallet-progress"><span style="width:' +
-          walletPercent + '%"></span></div>';
-      }
-      var walletTodayHtml = '';
-      var walletTodayExpense = Number(walletInfo.today_expense || 0);
-      var walletTodayIncome = Number(walletInfo.today_income || 0);
-      if (walletTodayExpense > 0) {
-        walletTodayHtml = '<span class="status-wallet-today">今日支出 -' +
-          Math.round(walletTodayExpense * 100) / 100 + ' 元</span>';
-      } else if (walletTodayIncome > 0) {
-        walletTodayHtml = '<span class="status-wallet-today">今日收入 +' +
-          Math.round(walletTodayIncome * 100) / 100 + ' 元</span>';
-      }
-      html += '<div class="status-wallet clickable" data-status-wallet="1" ' +
-        'role="button" tabindex="0" title="打开钱包"><small>钱包</small><b>' +
-        escapeHtml(String(walletBalance)) + ' 元</b>' +
-        walletTodayHtml + walletGoalHtml + '</div>';
-    }
     var statusTodayReading = periodBookReadingLabel(1);
     var statusReadingStreak = bookReadingStreak();
     var statusReadingGoal = Math.max(1, Number(state.readingGoal) || 30);
@@ -531,26 +214,6 @@
         (Number(healthInfo.recovery_required_days || 0) > 0
           ? ' · 还需 ' + Number(healthInfo.recovery_required_days) + ' 天'
           : ''));
-    } else if (Number(healthInfo.recent_illness_days || 0) > 0) {
-      healthParts.push('最近 30 天生病 ' +
-        Number(healthInfo.recent_illness_days) + ' 天');
-    }
-    if (healthInfo.weak_constitution) {
-      healthParts.push('身体底子偏弱');
-    }
-    var statusRecoveryLog = Array.isArray(healthInfo.recovery_log)
-      ? healthInfo.recovery_log : [];
-    var statusLatestRecovery = statusRecoveryLog.length &&
-      statusRecoveryLog[statusRecoveryLog.length - 1] &&
-      typeof statusRecoveryLog[statusRecoveryLog.length - 1] === 'object'
-      ? statusRecoveryLog[statusRecoveryLog.length - 1] : null;
-    if (statusLatestRecovery &&
-        (healthStatus === 'sick' || healthStatus === 'recovering')) {
-      var statusRecoveryActions = Array.isArray(statusLatestRecovery.actions)
-        ? statusLatestRecovery.actions : [];
-      if (statusRecoveryActions.length) {
-        healthParts.push('今日恢复 ' + statusRecoveryActions.length + ' 项');
-      }
     }
     if (healthParts.length) {
       html += '<div class="status-health clickable" data-status-health="1" ' +
@@ -560,18 +223,6 @@
           return '<span>' + escapeHtml(text) + '</span>';
         }).join('') + '</div></div>';
     }
-    html += '<div class="status-grid status-meters">' + [
-      ['精力', needs.energy, labels.energy],
-      ['饱腹', needs.satiety, labels.satiety],
-      ['水分', needs.hydration, labels.hydration],
-      ['心情', needs.mood, labels.mood],
-      ['意愿', needs.willingness, labels.willingness],
-      ['健康', needs.health, labels.health],
-      ['清洁', needs.hygiene, labels.hygiene]
-    ].map(function (row) {
-      return statusMeter(row[0], row[1], row[2]);
-    }).join('') + '</div>';
-    html += statusLowTips(needs);
     var worldEvent = data.world_event || {};
     if (worldEvent.title || worldEvent.summary) {
       html += '<div class="status-world clickable" data-status-world="1" ' +
@@ -580,29 +231,25 @@
         escapeHtml(worldEvent.title || '今日小事') + '</b><p>' +
         escapeHtml(worldEvent.summary || '') + '</p></div>';
     }
-    html += '<div class="status-wallet">' + [
-      ['钱包', (money.balance == null ? '--' : money.balance + ' 元')],
-      ['关系', (affection.level || '陌生') + ' · ' + (affection.score == null ? '--' : affection.score)],
+    html += '<div class="status-relations">' + [
+      ['关系', affection.level || '陌生'],
       ['认识', (affection.days_known == null ? '--' : affection.days_known + ' 天')],
       ['称呼', affection.nickname || '主人']
     ].map(function (row) {
       return statusMetric(row[0], row[1]);
     }).join('') + '</div>';
-    if (needs.summary) {
-      html += '<div class="status-summary">' + escapeHtml(needs.summary) + '</div>';
-    }
-    html += statusTrend(data.mood_history || []);
     html += '<div class="status-quick">' + [
-      ['wallet-toggle', '💰 钱包'],
+      ['shop-toggle', '🛍️ 商店'],
       ['garage-toggle', '🚗 车库'],
       ['cook-open', '🍳 做饭'],
       ['trips-open', '✈️ 旅行'],
       ['affection-pill', '💗 关系'],
-      ['system-toggle', '⚙️ 系统']
+      ['health-open', '❤️ 健康'],
+      ['weekly-toggle', '📊 周报']
     ].map(function (item) {
       return '<button type="button" data-status-target="' + item[0] + '">' +
         item[1] + '</button>';
-    }).join('') + '</div>';
+    }).join('') + '<button type="button" data-status-activity>🌱 动态</button></div>';
     var statusActivityContent = state.statusActivityHtml ||
       (state.statusActivityLoaded
         ? ''
@@ -682,6 +329,7 @@
 
   function openFunctionMenu() {
     $('function-menu').classList.remove('hidden');
+    $('function-menu').scrollTop = 0;
   }
 
   function closeFunctionMenu() {
@@ -794,7 +442,6 @@
         markerImage.src = 'assets/character_daily.png';
       };
     }
-    renderNeedPills(data.needs);
     var persona = data.persona || '未连接';
     $('persona').textContent = persona;
     $('marker-name').textContent = persona;
@@ -847,9 +494,8 @@
           ? String(walletBalance)
           : walletBalance.toFixed(2);
         moneyPill.textContent = '💰 ' + walletText + ' 元';
-      } else {
-        moneyPill.classList.add('hidden');
       }
+      moneyPill.classList.toggle('hidden', isNaN(walletBalance));
     }
     var affectionPill = $('affection-pill');
     if (affectionPill) {
@@ -858,12 +504,12 @@
       if (!isNaN(score)) {
         affectionPill.textContent = '💗 ' + (affection.level || '') + ' ' + score;
         affectionPill.title = '好感度 ' + score + ' / 1000';
-      } else {
-        affectionPill.classList.add('hidden');
       }
+      affectionPill.classList.toggle('hidden', isNaN(score));
     }
     if ($('interact-action') && state.selectedItem) {
       $('interact-action').textContent = interactLabelFor(state.selectedItem);
+      renderItemAway();  // 弹窗开着时她出门或回家了，提示和按钮跟着变
     }
     var cycle = $('persona-cycle');
     if (data.personas && data.personas.length > 1) {

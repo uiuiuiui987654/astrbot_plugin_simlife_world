@@ -93,7 +93,7 @@
       return;
     }
     var day = String((state.data && state.data.plan_date) || '') ||
-      new Date().toISOString().slice(0, 10);
+      dateKeyFromDate(new Date());
     var lines = [
       '今日穿搭 · ' + day,
       '风格：' + String(outfit.style || ''),
@@ -196,7 +196,7 @@
     var statusLabels = {
       healthy: '身体状态良好', sick: '生病中', recovering: '恢复中'
     };
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var lines = [
       '健康记录 · ' + day,
       '当前状态：' + (statusLabels[health.status] || '未知'),
@@ -285,7 +285,7 @@
       state.activityQuery = '';
       $('activity-search').value = '';
     }
-    $('activity-sub').textContent = '最近发生的小事';
+    $('activity-sub').textContent = '最近一周发生的事';
     $('activity-body').innerHTML =
       '<p class="inventory-empty">正在整理最近的生活...</p>';
     $('activity-modal').classList.remove('hidden');
@@ -317,8 +317,9 @@
   function renderActivity() {
     var events = state.activityEvents || [];
     var filters = [
-      ['all', '全部'], ['diary', '日记'], ['world', '小世界'],
-      ['cooking', '下厨'], ['money', '钱包'],
+      ['all', '全部'], ['meal', '吃饭'], ['way', '路上'],
+      ['together', '和主人'], ['life', '日常'], ['diary', '日记'],
+      ['world', '小世界'], ['cooking', '下厨'], ['money', '钱包'],
       ['garage', '出车'], ['health', '健康']
     ];
     var kindCounts = { all: events.length };
@@ -375,12 +376,14 @@
       return '<div class="activity-date">' +
         escapeHtml(activityDayLabel(day)) + '</div>' +
         groupMap[day].map(function (event) {
+          var copy = event.detail
+            ? '<b>' + escapeHtml(event.title || '一件小事') + '</b><small>' + escapeHtml(event.detail) + '</small>'
+            : '<b class="activity-plain">' + escapeHtml(event.title || '一件小事') + '</b>';
           return '<div class="activity-row clickable" data-activity-kind="' +
             escapeHtml(event.kind || '') + '" role="button" tabindex="0" ' +
             'title="查看详情"><span class="activity-icon">' +
-            escapeHtml(event.icon || '·') + '</span><div class="activity-copy"><b>' +
-            escapeHtml(event.title || '一件小事') + '</b><small>' +
-            escapeHtml(event.detail || '') + '</small></div><em>' +
+            escapeHtml(event.icon || '·') + '</span><div class="activity-copy">' +
+            copy + '</div><em>' +
             escapeHtml(activityTimeText(event.at)) + '</em></div>';
         }).join('');
     }).join('');
@@ -396,6 +399,7 @@
       return;
     }
     var kindLabels = {
+      meal: '吃饭', way: '路上', together: '和主人', life: '日常',
       diary: '日记', world: '小世界', cooking: '下厨',
       money: '钱包', garage: '出车', health: '健康'
     };
@@ -409,7 +413,7 @@
         String(event.detail || '')
       ].map(csvCell).join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
@@ -771,19 +775,192 @@
       showToast('没有可导出的记忆');
       return;
     }
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
     var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
-    link.download = '虚拟人生-记忆-' + day + '.csv';
+    link.download = '模拟人生-记忆-' + day + '.csv';
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     showToast('记忆已导出');
+  }
+
+  // Things she keeps in mind: what the owner mentioned in chat, and the owner's special days.
+  function loadReminders() {
+    var box = $('memory-reminders');
+    if (!box) return;
+    var persona = (state.data && state.data.persona) || '';
+    fetch('/api/reminders?persona=' + encodeURIComponent(persona), { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '读取失败');
+        state.remindersData = data;
+        renderReminders();
+      })
+      .catch(function (error) {
+        box.innerHTML = '<small>记着的事</small><p class="inventory-empty">' +
+          escapeHtml(error && error.message ? error.message : '读取失败') + '</p>';
+      });
+  }
+
+  function reminderWhen(item) {
+    if (item.due_now) return '这会儿就想问';
+    var text = String(item.due || '');
+    return text.slice(5, 10).replace('-', '/') + ' ' + text.slice(11, 16) + ' 以后问';
+  }
+
+  function renderReminders() {
+    var box = $('memory-reminders');
+    var data = state.remindersData;
+    if (!box || !data) return;
+    var html = '<small>记着要问你的事</small>';
+    var items = data.followups || [];
+    if (!data.follow_up_enabled) {
+      html += '<p class="inventory-empty">「惦记主人说过的事」在配置里关掉了</p>';
+    } else if (!items.length) {
+      html += '<p class="inventory-empty">暂时没有。私聊里说「明天面试」「有点发烧」这类事，她会记下来到时候问你</p>';
+    } else {
+      html += items.map(function (item) {
+        return '<div class="reminder-row"><span>' + (item.topic === '纪念日' ? '🎂' : item.topic === '身体' ? '🤒' : item.topic === '周记' ? '📓' : item.topic === '她答应的' ? '🤙' : '📌') +
+          '</span><b title="' + escapeHtml(item.text || '') + '">' + escapeHtml(item.text || '') + '</b><small>' +
+          escapeHtml(reminderWhen(item)) + '</small><button type="button" class="mini-btn" data-reminder-close="' +
+          escapeHtml(item.id || '') + '" data-reminder-umo="' + escapeHtml(item.umo || '') + '" title="不用问了">不用问</button></div>';
+      }).join('');
+    }
+    html += '<small>你的喜好</small>';
+    var profile = data.profile || [];
+    if (!data.profile_enabled) {
+      html += '<p class="inventory-empty">「记住主人的喜好」在配置里关掉了</p>';
+    } else {
+      html += '<div class="reminder-chips">' + (profile.length ? profile.map(function (item) {
+        return '<span class="profile-chip ' + escapeHtml(item.kind || '') + '">' + escapeHtml(item.text || '') +
+          '<button type="button" data-profile-remove="' + escapeHtml(item.id || '') + '" title="删掉这一条">×</button></span>';
+      }).join('') : '<p class="inventory-empty">私聊里说「我不吃香菜」「我最爱喝冰美式」，她会记下来</p>') + '</div>' +
+        '<div class="reminder-add"><input id="profile-add-input" maxlength="30" placeholder="自己加一条，例如：不吃香菜、怕冷、喜欢猫">' +
+        '<button type="button" class="mini-btn" id="profile-add">添加</button></div>';
+    }
+    var people = data.people || [];
+    if (people.length) {
+      html += '<small>你身边的人</small><div class="owner-people">' + people.map(function (person) {
+        var facts = person.facts || [];
+        return '<div><b>' + escapeHtml(person.key) + '</b><span title="' + escapeHtml(facts.join(' / ')) + '">' +
+          escapeHtml(facts[facts.length - 1] || '') + '</span><button type="button" data-person-remove="' +
+          escapeHtml(person.key) + '" title="忘掉这个人">×</button></div>';
+      }).join('') + '</div>';
+    }
+    var routines = data.routines || [];
+    if (routines.length) {
+      html += '<small>你的固定安排</small><div class="reminder-chips">' + routines.map(function (item) {
+        return '<span class="profile-chip routine">' + escapeHtml(item.text || '') +
+          '<button type="button" data-routine-remove="' + escapeHtml(item.id || '') + '" title="删掉这一条">×</button></span>';
+      }).join('') + '</div>';
+    }
+    if ((data.rhythm || []).length) {
+      html += '<small>你的作息</small><p class="reminder-note">' + data.rhythm.map(escapeHtml).join('<br>') +
+        '。你平时睡觉的时段她不主动找你，早上会在你醒来后不久说声早。</p>';
+    }
+    var timeline = data.timeline || [];
+    if (timeline.length) {
+      html += '<small>我们的时间线</small><div class="our-timeline">' + timeline.map(function (item) {
+        return '<div><span>' + escapeHtml(item.icon || '•') + '</span><time>' + escapeHtml(String(item.date || '').replace(/-/g, '/')) +
+          '</time><b>' + escapeHtml(item.text || '') + '</b></div>';
+      }).join('') + '</div>';
+    }
+    html += '<small>纪念日</small>';
+    var upcoming = data.upcoming || [];
+    if (upcoming.length) {
+      html += '<div class="reminder-upcoming">' + upcoming.map(function (item) {
+        return '<span>' + escapeHtml(item.in_days === 0 ? '今天' : item.in_days + ' 天后') + ' · ' + escapeHtml(item.name) + '</span>';
+      }).join('') + '</div>';
+    }
+    html += '<textarea id="special-days-input" rows="3" placeholder="每行一个，例如：&#10;11-20 主人生日&#10;2025-05-20 认识纪念日">' +
+      escapeHtml((data.special_days || []).join('\n')) + '</textarea>' +
+      '<div class="reminder-actions"><button type="button" class="mini-btn" id="special-days-save">保存纪念日</button></div>';
+    if ((data.memory_files || []).length) {
+      html += '<small>关于你的记忆</small><p class="reminder-note">这些只存在你自己的机器人里，不会进「脱敏备份」。</p>' +
+        '<div class="reminder-actions"><button type="button" class="mini-btn" id="owner-memory-export">导出成文字</button>' +
+        '<button type="button" class="mini-btn danger" id="owner-memory-forget">全部忘掉</button></div>';
+    }
+    box.innerHTML = html;
+  }
+
+  function saveSpecialDays() {
+    var input = $('special-days-input');
+    if (!input) return;
+    var lines = input.value.split('\n').map(function (line) { return line.trim(); }).filter(Boolean);
+    fetch('/api/reminders/special_days', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lines: lines })
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '保存失败');
+        showToast('纪念日已保存');
+        loadReminders();
+      })
+      .catch(function (error) { showToast(error && error.message ? error.message : '保存失败'); });
+  }
+
+  function postReminder(endpoint, body, done) {
+    fetch('/api/reminders/' + endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '操作失败');
+        if (done) done(data);
+        loadReminders();
+      })
+      .catch(function (error) { showToast(error && error.message ? error.message : '操作失败'); });
+  }
+
+  function addProfile() {
+    var input = $('profile-add-input');
+    if (!input || !input.value.trim()) return;
+    postReminder('profile/add', { text: input.value.trim() }, function () { showToast('记下了'); });
+  }
+
+  function exportOwnerMemory() {
+    fetch('/api/reminders/export', { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '导出失败');
+        var blob = new Blob([data.text], { type: 'text/plain;charset=utf-8' });
+        var link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = '她记得的关于你的事.txt';
+        document.body.appendChild(link);
+        link.click();
+        window.setTimeout(function () { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+      })
+      .catch(function (error) { showToast(error && error.message ? error.message : '导出失败'); });
+  }
+
+  function forgetOwnerMemory() {
+    if (!window.confirm('让她忘掉关于你的所有记忆吗？\n\n喜好、身边的人、作息、固定安排、要问你的事、聊天回顾、往日今天、时间线都会删掉（自动备份里的也会删），不能恢复。她自己的日记、习惯和钱包不受影响。')) return;
+    postReminder('forget_all', { confirm: '忘掉' }, function () { showToast('她都忘掉了'); });
+  }
+
+  function closeReminder(id, umo) {
+    fetch('/api/reminders/close', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, umo: umo })
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '操作失败');
+        loadReminders();
+      })
+      .catch(function (error) { showToast(error && error.message ? error.message : '操作失败'); });
   }
 
   function renderMemory() {
@@ -845,7 +1022,9 @@
           '<button type="button" class="memory-export" id="memory-export">导出</button>' +
           '</div>' +
           '<div id="memory-lists"></div>';
+        html = html.replace('<div class="memory-tools">', '<div class="memory-reminders" id="memory-reminders"></div><div class="memory-tools">');
         body.innerHTML = html;
+        loadReminders();
         var search = $('memory-search');
         if (search) {
           search.value = state.memoryQuery || '';
@@ -908,14 +1087,14 @@
             csvCell(entry.summary || '')
           ].join(','));
         });
-        var day = new Date().toISOString().slice(0, 10);
+        var day = dateKeyFromDate(new Date());
         var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
           type: 'text/csv;charset=utf-8'
         });
         var url = URL.createObjectURL(blob);
         var link = document.createElement('a');
         link.href = url;
-        link.download = '虚拟人生-日记-' + day + '.csv';
+        link.download = '模拟人生-日记-' + day + '.csv';
         document.body.appendChild(link);
         link.click();
         link.remove();

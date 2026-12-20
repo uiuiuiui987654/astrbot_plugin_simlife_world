@@ -236,6 +236,7 @@
       var p=entry.p,body;
       if(entry.decor)body=decorArt(entry);
       else body=entry.fixture?fixtureArt(entry.fixture):object(p,entry.type,entry.meta,z);
+      var finItem=entry.item||(entry.fixture&&itemById[entry.id])||null,fin=finItem&&root.SimLifeHomeFinish?root.SimLifeHomeFinish.svgFilter(finItem):null;if(fin)body=fin.def+'<g filter="url(#'+fin.id+')">'+body+'</g>';
       if(entry.item)body='<g class="furniture-hit studio-item" data-id="'+esc(entry.id)+'" data-facing="'+entry.meta.facing+'" data-world="'+p.slice(0,4).join(',')+'" role="button" tabindex="0" aria-label="'+esc(entry.item.name)+'"><title>'+esc(entry.item.name)+(entry.decor?' · 已摆放':'')+'</title>'+body+'</g>';
       else if(entry.fixture&&itemById[entry.id]){var fit=itemById[entry.id];body='<g class="furniture-hit studio-fixture" data-id="'+esc(entry.id)+'" role="button" tabindex="0" aria-label="'+esc(fit.name||entry.id)+'"><title>'+esc(fit.name||entry.id)+'</title>'+body+'</g>';}
       var children=supported[entry.id]||[],height=entry.fixture?entry.fixture.h:entry.meta.height;

@@ -4,6 +4,11 @@
   var nativeFetch = window.fetch.bind(window);
   var selectedPersona = '';
   var previewMode = false;
+  var stateSequence = 0;
+  var contextVersion = 0;
+  var requestedPersona = '';
+  var requestedTime = '';
+  var switching = false;
   window.fetch = async function (input, options) {
     var url = new URL(typeof input === 'string' ? input : input.url, document.baseURI);
     if (url.origin !== location.origin || url.pathname.indexOf('/api/') !== 0) {
@@ -11,18 +16,34 @@
     }
     var endpoint = url.pathname.slice(5);
     var bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
-    if (!bridge) throw new Error('请从 AstrBot 的虚拟人生插件视图打开此页');
-    await bridge.ready();
+    if (!bridge) throw new Error('请从 AstrBot 的模拟人生插件视图打开此页');
     var params = Object.fromEntries(url.searchParams.entries());
-    if (selectedPersona && !params.persona) params.persona = selectedPersona;
+    var persona = params.persona || selectedPersona;
+    var sequence = 0;
+    if (endpoint === 'state') {
+      sequence = ++stateSequence;
+      var time = params.time || '';
+      if (persona !== requestedPersona || time !== requestedTime) {
+        requestedPersona = persona;
+        requestedTime = time;
+        switching = true;
+        contextVersion++;
+      }
+    }
+    var version = contextVersion;
+    var wasSwitching = switching;
+    if (persona && !params.persona) params.persona = persona;
     var method = String(options && options.method || 'GET').toUpperCase();
+    await bridge.ready();
     var result;
     if (method === 'POST') {
       var body = JSON.parse(options && options.body || '{}');
-      if (previewMode) {
+      if (wasSwitching || switching || version !== contextVersion) {
+        result = {ok: false, error: '视图正在切换，请加载后重试'};
+      } else if (previewMode || requestedTime) {
         result = {ok: false, error: '时间预览只供查看，请回到当前时间再互动'};
       } else {
-        if (selectedPersona) body.persona = selectedPersona;
+        if (persona) body.persona = persona;
         result = await bridge.apiPost('view/' + endpoint, body);
       }
     } else {
@@ -30,8 +51,14 @@
     }
     if (result && result.status === 'error') throw new Error(result.message || '视图请求失败');
     if (endpoint === 'state' && result) {
-      if (result.persona && result.ok) selectedPersona = result.persona;
-      previewMode = Boolean(result.preview);
+      if (sequence === stateSequence) {
+        if (result.ok && result.persona) {
+          if (selectedPersona !== result.persona) contextVersion++;
+          selectedPersona = requestedPersona = result.persona;
+        }
+        switching = requestedPersona !== selectedPersona;
+        previewMode = Boolean(result.preview);
+      }
       if (result.appearance) {
         ['src', 'avatar_src'].forEach(function (key) {
           var value = result.appearance[key];

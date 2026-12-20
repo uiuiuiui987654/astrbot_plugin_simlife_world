@@ -1,20 +1,33 @@
 """Detecting activities mentioned in chat and writing them into the schedule.
 
-Mixin for ProactiveVirtualDailyPlugin; split out of main.py without behaviour changes.
+Mixin for SimLifeWorldPlugin; split out of main.py without behaviour changes.
 """
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from astrbot.api import logger
 
 from .. import chat_schedule as chat_schedule_events
+from .. import kitchen_store
+from ..food import FoodSystem
+from ..jsonio import synchronized
+from ..models import DailyPlan
 from ..schedule_edit import insert_activity
 from ..utils import (
     timeline_item_at,
 )
+
+
+@dataclass(frozen=True)
+class ChatMenuChange:
+    updated: dict
+    log_entry: dict
+    pending_stock_ids: frozenset[str]
 
 
 class ChatActivityMixin:
@@ -40,7 +53,7 @@ class ChatActivityMixin:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.warning("[虚拟人生] 聊天日程判定失败 umo=%s: %s", umo, exc)
+                logger.warning("[模拟人生] 聊天日程判定失败 umo=%s: %s", umo, exc)
 
     async def _run_chat_activity_detection(
         self,
@@ -97,9 +110,19 @@ class ChatActivityMixin:
         )
         schedule_decision = decision.get("schedule") or {}
         food_decision = decision.get("food") or {}
+        if not schedule_decision.get("insert") and not food_decision.get("update"):
+            self.chat_schedule_state.save(state)
+            return
+        active_persona = await self.personas.resolve(umo)
+        commit_at = self._now()
+        if (active_persona.id != persona.id or commit_at.date() != now.date()
+                or self.storage.get_plan(date_str, persona.id) is not plan):
+            self.chat_schedule_state.save(state)
+            logger.info("[模拟人生] 聊天补写期间角色、日期或日程已变更，保留当前状态 umo=%s", umo)
+            return
+        previous_plan = plan
         plan_changed = False
-        food_applied = False
-        old_dish = ""
+        menu_change = None
         new_dish = str(food_decision.get("dish") or "").strip()
         if (
             bool(food_decision.get("update"))
@@ -107,30 +130,11 @@ class ChatActivityMixin:
             and menu
             and new_dish
         ):
-            food_state = food.load_state()
-            old_dish, menu_changed = chat_schedule_events.update_menu_state(
-                food_state,
-                menu_key=f"{date_str}::{persona.id}",
-                date_str=date_str,
-                persona_id=persona.id,
-                meal=str(food_decision.get("meal") or ""),
-                dish=new_dish,
-                ingredients=list(food_decision.get("ingredients") or []),
-                method=str(food_decision.get("method") or ""),
-                now=now,
+            old_dish, menu_change = self._save_chat_menu_if_current(
+                food, plan, commit_at, menu, food_decision, new_dish,
             )
-            if menu_changed:
-                food.save_state(food_state)
-                food_applied = True
-                if (
-                    bool(settings.get("update_plan_text", True))
-                    and old_dish
-                    and new_dish
-                ):
-                    plan, replaced = chat_schedule_events.replace_dish_in_timeline(
-                        plan, old_dish, new_dish
-                    )
-                    plan_changed = plan_changed or replaced
+            if menu_change and settings.get("update_plan_text", True):
+                plan, plan_changed = chat_schedule_events.replace_dish_in_timeline(plan, old_dish, new_dish)
         schedule_inserted = False
         if bool(schedule_decision.get("insert")) and bool(
             settings.get("insert_activity", True)
@@ -152,7 +156,7 @@ class ChatActivityMixin:
                 )
             ):
                 logger.info(
-                    "[虚拟人生] 聊天日程：今日插入已达上限 %s，跳过 activity=%s",
+                    "[模拟人生] 聊天日程：今日插入已达上限 %s，跳过 activity=%s",
                     max_inserts,
                     activity,
                 )
@@ -160,7 +164,7 @@ class ChatActivityMixin:
                 state, umo, activity, now
             ):
                 logger.info(
-                    "[虚拟人生] 聊天日程：近期已插入过相近活动，跳过 activity=%s",
+                    "[模拟人生] 聊天日程：近期已插入过相近活动，跳过 activity=%s",
                     activity,
                 )
             elif activity:
@@ -171,7 +175,7 @@ class ChatActivityMixin:
                     plan, activity, moment, minutes
                 ):
                     logger.info(
-                        "[虚拟人生] 聊天日程：当前日程已有相近活动，跳过 activity=%s",
+                        "[模拟人生] 聊天日程：当前日程已有相近活动，跳过 activity=%s",
                         activity,
                     )
                 else:
@@ -185,30 +189,36 @@ class ChatActivityMixin:
                         )
                     except Exception as exc:
                         logger.warning(
-                            "[虚拟人生] 聊天日程写入失败 activity=%s: %s",
+                            "[模拟人生] 聊天日程写入失败 activity=%s: %s",
                             activity,
                             exc,
                         )
                     else:
                         plan_changed = True
                         schedule_inserted = True
-                        chat_schedule_events.record_insert(
-                            state,
-                            umo=umo,
-                            activity=activity,
-                            kind="schedule",
-                            now=now,
-                        )
         if plan_changed:
-            self.storage.plans[self.storage.plan_key(date_str, persona.id)] = plan
-            await self.storage.save_plans()
+            key = self.storage.plan_key(date_str, persona.id)
+            self.storage.plans[key] = plan
+            try:
+                await self.storage.save_plans()
+            except Exception:
+                if self.storage.plans.get(key) is plan:
+                    self.storage.plans[key] = previous_plan
+                    if menu_change:
+                        try:
+                            self._restore_chat_menu(food, key, menu, menu_change)
+                        except Exception:
+                            logger.warning("[模拟人生] 聊天菜单恢复失败 persona=%s", persona.id, exc_info=True)
+                raise
+        if schedule_inserted:
+            chat_schedule_events.record_insert(state, umo=umo, activity=activity, kind="schedule", now=now)
         self.chat_schedule_state.save(state)
         logger.info(
-            "[虚拟人生] 聊天日程判定 umo=%s insert=%s food=%s activity=%s "
+            "[模拟人生] 聊天日程判定 umo=%s insert=%s food=%s activity=%s "
             "start=%s meal=%s dish=%s reason=%s",
             umo,
             schedule_inserted,
-            food_applied,
+            bool(menu_change),
             str(schedule_decision.get("activity") or "")[:40],
             str(schedule_decision.get("start") or ""),
             str(food_decision.get("meal") or ""),
@@ -217,3 +227,57 @@ class ChatActivityMixin:
                 :60
             ],
         )
+
+    @staticmethod
+    @synchronized
+    def _save_chat_menu_if_current(
+        food: FoodSystem, plan: DailyPlan, now: datetime, menu: dict, decision: dict, dish: str,
+    ) -> tuple[str, ChatMenuChange | None]:
+        day, persona_id = plan.date, plan.persona_id
+        key = f"{day}::{persona_id}"
+        state = food.load_state(strict=True)
+        if state["menus"].get(key) != menu:
+            logger.info("[模拟人生] 聊天补写期间菜单已变更，保留当前菜单 persona=%s", persona_id)
+            return "", None
+        meal = str(decision.get("meal") or "")
+        target = chat_schedule_events.find_menu_meal(menu, meal)
+        if target is None:
+            return "", None
+        food.settle(now)
+        if food.meal_has_ended(plan, menu, target["meal"], now):
+            return "", None
+        state = food.load_state(strict=True)
+        old_dish, changed = chat_schedule_events.update_menu_state(
+            state, menu_key=key, date_str=day, persona_id=persona_id, now=now,
+            meal=meal, dish=dish,
+            ingredients=list(decision.get("ingredients") or []), method=str(decision.get("method") or ""),
+        )
+        if not changed:
+            return old_dish, None
+        log_entry = state["log"][-1]
+        pending_ids = frozenset(
+            food.ensure_stock_id(event) for event in state["pending_stock"]
+            if event.get("kind") == "consume"
+            and str(event.get("at") or "")[:10] == day
+            and food.meal_stock_owner(state, event) == (persona_id, log_entry["meal"])
+        )
+        food.save_state(state)
+        return old_dish, ChatMenuChange(state["menus"][key], log_entry, pending_ids)
+
+    @staticmethod
+    @synchronized
+    def _restore_chat_menu(food: FoodSystem, key: str, before: dict, change: ChatMenuChange) -> None:
+        state = food.load_state(strict=True)
+        if state["menus"].get(key) != change.updated:
+            return
+        if change.pending_stock_ids:
+            receipts = kitchen_store.load_fridge(food.data_dir).get("stock_receipts", [])
+            if not change.pending_stock_ids.isdisjoint(receipts):
+                return
+        state["menus"][key] = before
+        log = state["log"]
+        for index in range(len(log) - 1, -1, -1):
+            if log[index] == change.log_entry:
+                del log[index]
+                break
+        food.save_state(state)

@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from . import timeutil
 from .jsonio import STATE_LOCK, atomic_write_json
 
 LOCK = STATE_LOCK  # shared re-entrant lock for all state files (see jsonio)
@@ -79,6 +80,21 @@ def add(
     return {"ok": True, "effects": cleaned, "expires_at": expires.isoformat(timespec="seconds")}
 
 
+def relabel(data_dir: Path, persona: str, old_label: str, new_label: str, effects: dict[str, float]) -> bool:
+    """Replace an active effect (found by label) with new effects; adds nothing when none matched."""
+    with LOCK:
+        content = _load(data_dir)
+        active = ((content.get("personas") or {}).get(str(persona)) or {}).get("active") or []
+        for entry in active:
+            if isinstance(entry, dict) and entry.get("label") == old_label:
+                cleaned = {key: round(float(value), 2) for key, value in (effects or {}).items() if key in KEY_LIMITS and float(value or 0) != 0}
+                entry["label"] = str(new_label or "")[:60]
+                entry["effects"] = cleaned or {"mood": 0.0}
+                _save(data_dir, content)
+                return True
+    return False
+
+
 def _active_effects(
     state: dict[str, Any], now: datetime
 ) -> tuple[dict[str, float], bool]:
@@ -87,9 +103,8 @@ def _active_effects(
     changed = False
     for entry in state.get("active") or []:
         expires_text = str(entry.get("expires_at") or "")
-        try:
-            expires = datetime.fromisoformat(expires_text)
-        except ValueError:
+        expires = timeutil.parse(expires_text, now)
+        if expires is None:
             changed = True
             continue
         if expires <= now:
@@ -129,4 +144,9 @@ def apply(
             continue
         limit = KEY_LIMITS.get(key, 100)
         adjusted[key] = round(min(limit, max(0, float(current) + value)), 1)
-    return adjusted
+    # 数值变了，summary / labels 也要跟着改，否则聊天注入和面板看到的还是吃东西之前的状态
+    try:
+        from .mixins.life_context import sync_need_summary
+    except ImportError:  # 没有 AstrBot 的环境里只改数值
+        return adjusted
+    return sync_need_summary(needs, adjusted)

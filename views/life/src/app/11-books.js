@@ -385,6 +385,8 @@
     if (!state.bookId) return;
     var target = Number(state.bookChapter) + delta;
     if (target < 1 || target > Number(state.bookChapters)) return;
+    // 只在顺着读到下一章时记一章「读完」；打开、翻目录、跳书签/笔记都不改她的阅读进度
+    if (delta > 0) recordBookProgress(state.bookId, state.bookChapter);
     openBook(state.bookId, target, null);
   }
 
@@ -594,7 +596,6 @@
         updateBookNoteStatus(state.bookNoteTotal);
         renderBookNotes();
         renderBookBookmarks();
-        recordBookProgress(state.bookId, state.bookChapter);
         $('book-modal').classList.remove('hidden');
         if (state.bookRestoreScroll != null) {
           var restoreData = bookmarkSnapshot(state.bookRestoreScroll);

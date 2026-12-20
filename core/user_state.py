@@ -106,7 +106,11 @@ class UserStateStore:
         since = self.sleeping_since(now)
         if since is None:
             return ""
-        return (
-            f"【主人状态】主人已经在{self.place()}睡觉了（{since.strftime('%H:%M')} 上床）。"
-            "现在不适合拉着他聊天：回复要轻、短，可以道晚安或让他早点闭眼，别主动展开新话题。"
-        )
+        state = self.load()
+        if str(state.get("source") or "") == "chat":
+            # 聊天里说的晚安：他只是说要去睡，不一定已经躺在哪儿（place 只是个来源标签）
+            head = f"【主人状态】主人 {since.strftime('%H:%M')} 在聊天里说要去睡了，可能已经躺下。"
+        else:
+            place = str(state.get("place") or "床上")
+            head = f"【主人状态】主人已经在{place}睡觉了（{since.strftime('%H:%M')} 上床）。"
+        return head + "现在不适合拉着他聊天：回复要轻、短，可以道晚安或让他早点闭眼，别主动展开新话题。"

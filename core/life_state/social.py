@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from .base import (
+    ALCOHOL_WORDS,
     _activity_minutes,
     _item_get,
     _minute,
@@ -79,7 +80,7 @@ def _plan_has_alcohol(plan: Any, now_minute: int | None = None) -> bool:
         if now_minute is not None and start > now_minute:
             continue
         activity = str(_item_get(item, "activity", "") or "")
-        if any(word in activity for word in ("喝酒", "酒吧", "微醺", "啤酒", "红酒", "白酒")):
+        if any(word in activity for word in ALCOHOL_WORDS):
             return True
     return False
 
@@ -90,7 +91,7 @@ def _plan_alcohol_minutes(plan: Any) -> int:
         activity = str(_item_get(item, "activity", "") or "")
         if any(
             word in activity
-            for word in ("喝酒", "酒吧", "微醺", "啤酒", "红酒", "白酒")
+            for word in ALCOHOL_WORDS
         ):
             start = _minute(_item_get(item, "start"))
             end = _minute(_item_get(item, "end"))
@@ -206,7 +207,7 @@ def _alcohol_current(plan: Any, now_minute: int) -> bool:
         activity = str(_item_get(item, "activity", "") or "")
         if not any(
             word in activity
-            for word in ("喝酒", "酒吧", "微醺", "啤酒", "红酒", "白酒")
+            for word in ALCOHOL_WORDS
         ):
             continue
         start = _minute(_item_get(item, "start"))

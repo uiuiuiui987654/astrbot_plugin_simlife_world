@@ -2,8 +2,8 @@
 (function () {
   'use strict';
 
-  window.__VIRTUAL_LIFE_UI_VERSION = '20261110-perf1';
-  console.log('[VirtualLife UI] ' + window.__VIRTUAL_LIFE_UI_VERSION);
+  window.__SIMLIFE_UI_VERSION = '20261220-home2';
+  console.log('[模拟人生 面板] ' + window.__SIMLIFE_UI_VERSION);
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -60,16 +60,6 @@
       'all'
     ),
     systemData: null,
-    statusTrendMetric: storedSort(
-      'status-trend-metric',
-      ['mood', 'energy', 'satiety'],
-      'mood'
-    ),
-    statusTrendRange: Number(storedSort(
-      'status-trend-range',
-      ['7', '14', '30'],
-      '7'
-    )),
     statusActivityHtml: '',
     statusActivityLoaded: false,
     statusActivityAt: 0,
@@ -149,8 +139,9 @@
       ['default', 'name', 'price_asc', 'price_desc'],
       'default'
     ),
+    // 只看收藏的开关单独存一个键；'vl-shop-favorites' 存的是收藏列表本身
     shopOnlyFavorites: storedSort(
-      'shop-favorites',
+      'shop-only-favorites',
       ['0', '1'],
       '0'
     ) === '1',
@@ -167,7 +158,48 @@
     weeklyChartTheme: storedSort('weekly-theme', ['dark', 'warm', 'light'], 'dark'),
     deliveryMap: null
   };
-  var renderState = { home: '', scene: '', picker: '', next: '', timeline: '' };
+
+  // Her name in buttons and toasts: from the plugin setting / persona ("你叫小雨"), else "她".
+  // Static texts in index.html are written with the developer's character name and swapped here.
+  var HER_NAME_IN_PAGE = '月月';
+  var herNameSlots = null;
+  var herNameShown = HER_NAME_IN_PAGE;
+
+  function herName() {
+    // it also goes into HTML strings (aria-label…): keep markup characters out
+    var name = String((state.data && state.data.her_name) || '').replace(/[<>"'&]/g, '').trim();
+    return name || '她';
+  }
+
+  function applyHerName() {
+    var name = herName();
+    if (!herNameSlots) {
+      herNameSlots = [];
+      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      var node;
+      while ((node = walker.nextNode())) {
+        if (node.nodeValue.indexOf(HER_NAME_IN_PAGE) !== -1) {
+          herNameSlots.push({ node: node, attr: null, template: node.nodeValue });
+        }
+      }
+      ['placeholder', 'aria-label', 'title'].forEach(function (attr) {
+        document.querySelectorAll('[' + attr + '*="' + HER_NAME_IN_PAGE + '"]').forEach(function (element) {
+          herNameSlots.push({ node: element, attr: attr, template: element.getAttribute(attr) });
+        });
+      });
+    }
+    if (name === herNameShown) return;
+    var before = herNameShown;
+    herNameSlots.forEach(function (slot) {
+      var current = slot.attr ? slot.node.getAttribute(slot.attr) : slot.node.nodeValue;
+      // leave a text alone once a script has written something else into it
+      if (current !== slot.template.split(HER_NAME_IN_PAGE).join(before)) return;
+      var next = slot.template.split(HER_NAME_IN_PAGE).join(name);
+      if (slot.attr) slot.node.setAttribute(slot.attr, next);
+      else slot.node.nodeValue = next;
+    });
+    herNameShown = name;
+  }  var renderState = { home: '', scene: '', picker: '', next: '', timeline: '' };
 
   var SCENES = [
     { key: 'cafe', label: '咖啡馆' },
@@ -310,6 +342,11 @@
   };
 
   function itemIconSvg(item) {
+    // Keep personal drawings, user-specified finishes and purchased goods intact.
+    if (window.HomeMiniatures && item && !item.art && !item.possession_id && !(item.finish && item.finish.pattern)) {
+      var miniature = HomeMiniatures.draw(item.id, item.finish);
+      if (miniature) return miniature;
+    }
     if (window.ItemArtwork) return ItemArtwork.draw(item);
     var id = item && item.id ? String(item.id) : '';
     var aliases = {clothes_rail:'wardrobe',kitchen_sink:'washing_machine',vanity_counter:'washing_machine',kitchen_north:'oven',piano_bench:'keyboard',weights_rack:'yoga_mat',art_workbench:'notebook',popcorn_console:'coffee_machine',hall_shelf:'shoe_cabinet',nightstand:'wardrobe',record_console:'tv',aquarium_console:'tv',media_console:'tv',bath_ledge:'bathtub',kitchen_right:'oven',kitchen_chair:'dining_table',dining_chair_l1:'dining_table',dining_chair_l2:'dining_table',dining_chair_r1:'dining_table',dining_chair_r2:'dining_table',desk_chair:'desk',art_chair:'desk',piano:'keyboard',aquarium:'tv',rice_cooker:'pour_over',dishwasher:'oven',dining_room_table:'dining_table',sideboard:'shoe_cabinet',treadmill:'yoga_mat',dumbbells:'yoga_mat',fitness_mirror:'vanity_mirror',art_easel:'notebook',paint_cart:'sewing_kit',digital_tablet:'monitor',cinema_screen:'projector',cinema_sofa:'sofa',popcorn_machine:'coffee_machine',dressing_mirror:'vanity_mirror',accessory_cabinet:'wardrobe',terrace_swing:'balcony_chair',flower_bed:'plants',bbq_grill:'oven',stairs:'stairs',stair_flight:'stairs',storage_bench:'shoe_cabinet'};
@@ -472,38 +509,93 @@
     state.lastAffectionScore = score;
   }
 
+  var stateSequence = 0;
+  var stateRefreshStartedAt = null;
+  // 当前家具/灵感列表对应的角色；null 表示还没按状态里的角色加载过
+  var itemsPersona = null;
+  var homeItemsSequence = 0;
+  var wishesSequence = 0;
+  // 插件时区与浏览器时区之差（毫秒），由状态里的 now_time 推算
+  var serverClockOffsetMs = 0;
+  var pendingActionsSignature = '';
+  // 家里的改动版本（她换了画、挪了家具）：变了就重新读一遍家具，面板不用刷新
+  var homeRevision = null;
   function fetchState() {
+    var sequence = ++stateSequence;
+    stateRefreshStartedAt = Date.now();
     var params = new URLSearchParams();
     if (state.persona) params.set('persona', state.persona);
     var pageParams = new URLSearchParams(window.location.search);
     if (pageParams.get('time')) params.set('time', pageParams.get('time'));
     var url = '/api/state' + (params.toString() ? '?' + params.toString() : '');
-    fetch(url, { cache: 'no-store' })
+    return fetch(url, { cache: 'no-store' })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (sequence !== stateSequence) return;
         state.data = data;
         state.error = !data.ok;
         state.lastData = data;
         state.lastFetchErrorAt = 0;
-        if (data.ok && data.persona) state.persona = data.persona;
+        if (data.ok && data.persona) {
+          if (state.persona && state.persona !== data.persona) resetPanelChat();
+          state.persona = data.persona;
+          $('talk-panel').hidden = $('talk-open').hidden = data.allow_user_chat === false;
+        }
+        updateServerClock(data);
+        try {
+          applyHerName();
+        } catch (error) {
+          console.error('[模拟人生] her name update failed', error);
+        }
         try {
           checkDeliveryArrivals(data.deliveries || []);
         } catch (error) {
-          console.error('[VirtualLife] delivery check failed', error);
+          console.error('[模拟人生] delivery check failed', error);
         }
         try {
           checkAffectionLevel(data.affection || {});
         } catch (error) {
-          console.error('[VirtualLife] affection level check failed', error);
+          console.error('[模拟人生] affection level check failed', error);
         }
         try {
-          renderPendingActions(data.pending_actions);
+          renderUpgradeNotice(data.notices || []);
         } catch (error) {
-          console.error('[VirtualLife] pending actions render failed', error);
+          console.error('[模拟人生] upgrade notice render failed', error);
+        }
+        try {
+          renderPendingActions(data.pending_actions, data.pending_actions_error);
+        } catch (error) {
+          console.error('[模拟人生] pending actions render failed', error);
         }
         render();
+        // 家具/摆放物品/灵感按角色区分：首次拿到状态或换了角色时重新加载
+        var loadedPersona = String(data.persona || '');
+        if (itemsPersona === null || itemsPersona !== loadedPersona) {
+          itemsPersona = loadedPersona;
+          try {
+            fetchHomeItems();
+            fetchWishes();
+            if (state.decorMode) fetchDecorItems(false);
+          } catch (error) {
+            console.error('[模拟人生] home items reload failed', error);
+          }
+          homeRevision = String(data.home_revision || '');
+        } else if (data.ok && String(data.home_revision || '') !== homeRevision) {
+          // 她在聊天里把画换了/把家具挪了：家里跟着变
+          var firstRevision = homeRevision === null;
+          homeRevision = String(data.home_revision || '');
+          if (!firstRevision) {
+            try {
+              fetchHomeItems().then(function () { announceHomeChange(); });
+              if (state.decorMode) fetchDecorItems(false);
+            } catch (error) {
+              console.error('[模拟人生] home change reload failed', error);
+            }
+          }
+        }
       })
       .catch(function () {
+        if (sequence !== stateSequence) return;
         state.error = true;
         var now = Date.now();
         if (!state.lastFetchErrorAt || now - state.lastFetchErrorAt > 15000) {
@@ -511,7 +603,47 @@
           state.lastFetchErrorAt = now;
         }
         renderHeader();
+      })
+      .finally(function () {
+        if (sequence === stateSequence) stateRefreshStartedAt = null;
       });
+  }
+
+  function resetPanelChat() {
+    state.interaction = { busy: false };
+    $('talk-log').textContent = '';
+    $('talk-input').value = '';
+    $('talk-send').disabled = false;
+    setInteractionReply('');
+    hideSpeech();
+  }
+
+  function switchPanelPersona(persona) {
+    state.persona = persona;
+    resetPanelChat();
+    closeCookModal();
+    closeGameModal();
+    renderPendingActions([]);
+    state.previewScene = null;
+    state.previewRoom = null;
+    // 上一个角色的家具和灵感不能留给新角色；新角色的状态到了再重新加载
+    if (state.selectedItem) {
+      try { closeItem(); } catch (error) { state.selectedItem = null; }
+    }
+    state.homeItems = [];
+    state.wishes = [];
+    state.decorItems = [];
+    state.pendingItem = null;
+    itemsPersona = null;
+    homeItemsSequence++;
+    wishesSequence++;
+    // 快递、好感、车库的对比基线也按角色区分，换角色后以新角色第一份状态为准
+    state.deliveryMap = null;
+    state.lastAffectionLevel = null;
+    state.lastAffectionScore = 0;
+    state.lastGarageStatus = null;
+    state.garageData = null;
+    return fetchState();
   }
 
   function showToast(text) {
@@ -523,7 +655,33 @@
     showToast.timer = setTimeout(function () { toast.classList.add('hidden'); }, 3200);
   }
 
-  function renderPendingActions(actions) {
+  // "What changed" note after an upgrade; shown until dismissed once.
+  function renderUpgradeNotice(notes) {
+    var box = $('upgrade-notice');
+    if (!box) return;
+    if (!notes.length || state.upgradeNoticeClosed) {
+      box.hidden = true;
+      return;
+    }
+    $('upgrade-notice-text').innerHTML = notes.map(function (note) {
+      return '<p>' + escapeHtml(note).replace(/\n/g, '<br>') + '</p>';
+    }).join('');
+    box.hidden = false;
+    if (!box.dataset.bound) {
+      box.dataset.bound = '1';
+      $('upgrade-notice-close').addEventListener('click', function () {
+        state.upgradeNoticeClosed = true;
+        box.hidden = true;
+        fetch('/api/notice/dismiss', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ persona: state.persona || '' })
+        }).catch(function () {});
+      });
+    }
+  }
+
+  function renderPendingActions(actions, error) {
     var box = $('pending-actions');
     if (!box) {
       box = document.createElement('div');
@@ -531,31 +689,53 @@
       box.className = 'pending-actions pending-floating';
       document.body.appendChild(box);
     }
-    var items = Array.isArray(actions) ? actions : [];
+    var items = !error && Array.isArray(actions) ? actions : [];
     var baseTitle = document.title.replace(/^【\d+ 个待处理】/, '');
     document.title = items.length
       ? ('【' + items.length + ' 个待处理】' + baseTitle)
       : baseTitle;
     box.setAttribute('aria-live', 'polite');
-    box.classList.toggle('pending-floating', items.length > 0);
+    box.classList.toggle('pending-floating', Boolean(error) || items.length > 0);
+    if (error) {
+      pendingActionsSignature = '';
+      box.classList.remove('hidden');
+      box.textContent = error;
+      return;
+    }
     if (!items.length) {
+      pendingActionsSignature = '';
       box.classList.add('hidden');
       box.innerHTML = '';
       return;
     }
     box.classList.remove('hidden');
-    box.innerHTML = '<span class="pending-actions-label">待处理</span>' +
+    // 每 2 秒轮询一次：列表没变就不重建，免得主人正在填的金额被建议金额覆盖
+    var signature = JSON.stringify([herName(), items.map(function (action) {
+      return [action.id, action.kind, action.amount, action.label, action.source];
+    })]);
+    if (signature === pendingActionsSignature && box.innerHTML) return;
+    var typedAmounts = {};
+    var focusedId = '';
+    if (box.querySelectorAll) {
+      box.querySelectorAll('.pending-money-input[data-pending-input]').forEach(function (input) {
+        var inputId = input.getAttribute('data-pending-input');
+        typedAmounts[inputId] = input.value;
+        if (document.activeElement === input) focusedId = inputId;
+      });
+    }
+    pendingActionsSignature = signature;
+    box.innerHTML ='<span class="pending-actions-label">待处理</span>' +
       items.map(function (action) {
       var id = escapeHtml(action.id || '');
       var source = String(action.source || '').trim();
-      var labelText = action.label || '把东西递给月月';
+      var labelText = action.label || ('把东西递给' + herName());
       var kind = String(action.kind || 'gift');
       var hint = source
         ? ('来自：' + source)
         : (kind === 'money'
-          ? '填写金额后给月月钱'
+          ? ('填写金额后给' + herName() + '钱')
           : kind === 'wish'
-            ? '点击实现月月的愿望'
+            ? ('点击实现' + herName() + '的愿望')
             : '点击把东西递过去');
       var ariaLabel = labelText + '，' + hint;
       var control = '';
@@ -563,9 +743,9 @@
         var suggested = Number(action.amount) || 0;
         control =
           '<span class="pending-action-label">' + escapeHtml(labelText) + '</span>' +
-          '<input type="number" class="pending-money-input" min="1" step="1" ' +
+          '<input type="number" class="pending-money-input" data-pending-input="' + id + '" min="1" step="1" ' +
           'max="100000" value="' + (suggested > 0 ? suggested : '') + '" ' +
-          'placeholder="填写金额" aria-label="给月月的金额">' +
+          ('placeholder="填写金额" aria-label="给' + herName() + '的金额">') +
           '<button type="button" class="pending-action-btn" data-pending-kind="money" ' +
           'data-pending-id="' + id + '" title="' + escapeHtml(hint) + '" ' +
           'aria-label="' + escapeHtml(ariaLabel) + '">给</button>';
@@ -587,6 +767,13 @@
           : '') +
         '</span>';
     }).join('');
+    box.querySelectorAll('.pending-money-input[data-pending-input]').forEach(function (input) {
+      var inputId = input.getAttribute('data-pending-input');
+      if (Object.prototype.hasOwnProperty.call(typedAmounts, inputId)) {
+        input.value = typedAmounts[inputId];
+      }
+      if (focusedId && inputId === focusedId) input.focus();
+    });
     box.querySelectorAll('[data-pending-id]').forEach(function (button) {
       button.addEventListener('click', function () {
         var kind = button.getAttribute('data-pending-kind') || 'gift';
@@ -594,7 +781,7 @@
         var input = item ? item.querySelector('.pending-money-input') : null;
         var amount = input ? Number(input.value) : 0;
         if (kind === 'money' && (!amount || amount <= 0)) {
-          showToast('先填写要给月月的金额');
+          showToast(('先填写要给' + herName() + '的金额'));
           if (input) input.focus();
           return;
         }
@@ -615,6 +802,7 @@
 
   function dismissPendingAction(id, button) {
     if (!id) return;
+    var scope = state.interaction;
     if (button) {
       button.disabled = true;
       button.textContent = '…';
@@ -626,11 +814,13 @@
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (scope !== state.interaction) return;
         if (!data.ok) throw new Error(data.error || '取消失败');
         showToast('已取消这个待处理');
         fetchState();
       })
       .catch(function (error) {
+        if (scope !== state.interaction) return;
         if (button) {
           button.disabled = false;
           button.textContent = '×';
@@ -642,7 +832,14 @@
 
   function acceptPendingAction(id, button, kind, amount) {
     if (!id) return;
+    var scope = state.interaction;
     kind = kind || 'gift';
+    var waitsForReply = kind === 'gift';
+    if (waitsForReply && scope.busy) {
+      showToast('上一个互动还在等她回应');
+      return;
+    }
+    if (waitsForReply) scope.busy = true;
     var originalText = button ? button.textContent : '';
     if (button) {
       button.disabled = true;
@@ -663,14 +860,15 @@
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (scope !== state.interaction) return;
         if (!data.ok) throw new Error(data.error || '操作失败');
         if (data.kind === 'money') {
-          showToast('已给月月 ' + data.amount + ' 元');
+          showToast(('已给' + herName() + ' ') + data.amount + ' 元');
           fetchState();
           return;
         }
         if (data.kind === 'wish') {
-          showToast('已实现月月的愿望');
+          showToast(('已实现' + herName() + '的愿望'));
           fetchState();
           return;
         }
@@ -679,20 +877,43 @@
         setInteractionReply('她正在接你递过去的东西...');
         showToast('已经把东西递过去了');
         fetchState();
-        pollInteraction(data.id, Date.now());
+        pollInteraction(data.id, Date.now(), scope);
       })
       .catch(function (error) {
+        if (scope !== state.interaction) return;
+        if (waitsForReply) scope.busy = false;
         showToast(error && error.message ? error.message : '操作失败');
         if (button) {
           button.disabled = false;
-          button.textContent = originalText || '把东西递给月月';
+          button.textContent = originalText || ('把东西递给' + herName());
         }
         fetchState();
       });
   }
 
+  // 后端按插件时区（默认 Asia/Shanghai）算「现在」；浏览器在别的时区时，
+  // 用 now_time 推出时区差（取整到 15 分钟，忽略几秒的时钟误差和网络延迟）。
+  function updateServerClock(data) {
+    if (!data || !data.ok || data.preview) return;
+    if (new URLSearchParams(window.location.search).get('time')) return;
+    var match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(String(data.now_time || ''));
+    if (!match) return;
+    var serverSeconds = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] || 0);
+    var local = new Date();
+    var localSeconds = local.getHours() * 3600 + local.getMinutes() * 60 + local.getSeconds();
+    var diff = serverSeconds - localSeconds;
+    if (diff > 43200) diff -= 86400;
+    if (diff < -43200) diff += 86400;
+    serverClockOffsetMs = Math.round(diff / 900) * 900 * 1000;
+  }
+
+  // 插件时区下的当前时间；用本地 getter（getHours/getDate…）读取
+  function serverNow() {
+    return new Date(Date.now() + serverClockOffsetMs);
+  }
+
   function todayString() {
-    var now = new Date();
+    var now = serverNow();
     return [
       now.getFullYear(),
       String(now.getMonth() + 1).padStart(2, '0'),
@@ -700,12 +921,80 @@
     ].join('-');
   }
 
+  // 每个画框现在挂的内容：用来找出这次是哪一幅变了
+  function homeArtIndex(items) {
+    var index = {};
+    (items || []).forEach(function (item) {
+      if (item && item.id != null) index[item.id] = item.art ? String(item.art.content || '') + '@' + String(item.art.changed_at || '') : '';
+    });
+    return index;
+  }
+
+  function homeArtDiff(before, after) {
+    var changed = [];
+    Object.keys(after).forEach(function (id) {
+      if (before[id] !== undefined && before[id] !== after[id]) changed.push(id);
+    });
+    return changed;
+  }
+
+  function announceHomeChange() {
+    var changed = state.homeArtChanged || [];
+    state.homeArtChanged = [];
+    var news = state.homeChangeNews;
+    state.homeChangeNews = null;
+    if (news && news.text) {
+      // 改动记录里最新的一条：换画、换颜色、刷墙、挪家具都在这
+      // 主人自己在面板里改的，点「应用」时已经提示过了
+      if (news.by !== '主人') showToast('她刚改了家里：' + news.text);
+      return;
+    }
+    if (!changed.length) return;
+    var item = (state.homeItems || []).filter(function (entry) { return entry.id === changed[0]; })[0];
+    if (!item) return;
+    showToast(item.art
+      ? (item.room || '家里') + '的画换成了「' + (item.art.title || item.name) + '」'
+      : (item.room || '家里') + '的' + item.name + '换回了原样');
+  }
+
+  // 绘图服务画好了真实画面时再取一次，取到就重画场景
+  function loadHomeArtPictures(persona) {
+    var H = window.SimLifeHomeArt;
+    if (!H) return;
+    (state.homeItems || []).forEach(function (item) {
+      if (!item || !item.art) return;
+      H.ensureImage(item.id, item.art, function (id) {
+        return fetch('/api/home_art?persona=' + encodeURIComponent(persona) + '&item_id=' + encodeURIComponent(id), { cache: 'no-store' })
+          .then(function (response) { return response.json(); })
+          .then(function (data) { return data && data.ok ? data.image : ''; });
+      }, function () {
+        renderState.home = ""; renderState.scene = "";
+        render();
+        renderItemDrawer();
+      });
+    });
+  }
+
   function fetchHomeItems() {
     var persona = String((state.data && state.data.persona) || '');
-    fetch('/api/home_items?persona=' + encodeURIComponent(persona), { cache: 'no-store' })
+    var sequence = ++homeItemsSequence;
+    return fetch('/api/home_items?persona=' + encodeURIComponent(persona), { cache: 'no-store' })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        // 换角色或有更新的请求后，旧响应不能覆盖当前角色的家具
+        if (sequence !== homeItemsSequence) return;
+        var before = homeArtIndex(state.homeItems);
+        var lastChange = state.homeChanges && state.homeChanges[0] ? state.homeChanges[0].at : '';
         state.homeItems = Array.isArray(data.items) ? data.items : [];
+        // 墙面、地板、地毯、窗帘的改动，3D 房间从这里读
+        state.homeSurfaces = data.surfaces && typeof data.surfaces === 'object' ? data.surfaces : {};
+        window.SimLifeHomeSurfaces = state.homeSurfaces;
+        var hadChanges = Array.isArray(state.homeChanges);
+        state.homeChanges = Array.isArray(data.changes) ? data.changes : [];
+        var newest = state.homeChanges[0];
+        state.homeChangeNews = hadChanges && newest && newest.at !== lastChange ? newest : null;
+        state.homeArtChanged = homeArtDiff(before, homeArtIndex(state.homeItems));
+        loadHomeArtPictures(persona);
         renderState.home = ""; renderState.scene = "";
         render();
         renderItemDrawer();
@@ -716,6 +1005,7 @@
         }
       })
       .catch(function () {
+        if (sequence !== homeItemsSequence) return;
         state.homeItems = [];
         updateItemCounts();
       });
@@ -822,9 +1112,13 @@
   }
 
   function fetchWishes() {
-    fetch('/api/item_wishes', { cache: 'no-store' })
+    // 灵感按角色保存，必须带上当前角色，否则后端只返回没有角色的记录
+    var persona = String((state.data && state.data.persona) || state.persona || '');
+    var sequence = ++wishesSequence;
+    return fetch('/api/item_wishes?persona=' + encodeURIComponent(persona), { cache: 'no-store' })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (sequence !== wishesSequence) return;
         state.wishes = Array.isArray(data.wishes) ? data.wishes : [];
         updateItemCounts();
       })
@@ -838,6 +1132,7 @@
     }
     var root = $('item-groups');
     if (!root) return;
+    updateItemCounts();
     if (!state.homeItems.length) {
       root.innerHTML = '<div class="empty-next">还没有加载到物品清单</div>';
       return;
@@ -861,7 +1156,8 @@
     });
     var html = [];
     Object.keys(groups).forEach(function (room) {
-      html.push('<div class="item-group"><h4>' + escapeHtml(room) + '</h4><div class="item-buttons">');
+      html.push('<div class="item-group"><h4>' + escapeHtml(room) + '<small>' + groups[room].length +
+        ' 件</small></h4><div class="item-buttons">');
       groups[room].forEach(function (item) {
         html.push(
           '<button type="button" class="item-chip" data-id="' + escapeHtml(item.id) + '">' +
@@ -896,6 +1192,7 @@
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '装潢模式加载失败');
         state.decorItems = Array.isArray(data.items) ? data.items : [];
+        state.decorSurfaces = Array.isArray(data.surfaces) ? data.surfaces : [];
         if (open) toggleItemDrawer(true);
         else if (state.decorMode) renderDecorDrawer();
       })
@@ -908,7 +1205,7 @@
     var root = $('item-groups');
     if (!root) return;
     var countNode = $('item-count');
-    if (countNode) countNode.textContent = '移动、收起或放回原始家具';
+    if (countNode) countNode.textContent = '移动、收起、换画面或换颜色';
     var query = String(state.itemQuery || '').trim().toLowerCase();
     var items = (state.decorItems || []).filter(function (item) {
       return !query || [item.name, item.room]
@@ -922,6 +1219,7 @@
     });
     var rooms = decorRooms();
     var html = [];
+    if (!query) html.push(decorSurfaceHtml());
     Object.keys(groups).forEach(function (room) {
       html.push('<div class="item-group"><h4>' + escapeHtml(room) +
         '</h4><div class="decor-furniture-list">');
@@ -940,6 +1238,7 @@
           '<span class="decor-furniture-icon">' + itemIconSvg(item) + '</span>' +
           '<span class="decor-furniture-name">' + escapeHtml(item.name || item.id) +
           '<small>' + escapeHtml(item.stored ? '已收起' : selectedRoom) +
+          (item.look ? ' · 现在：' + escapeHtml(item.look) : '') +
           '</small></span>' +
           '<select class="mini-btn" data-decor-room>' + options + '</select>' +
           '<button type="button" class="mini-btn" data-decor-move>' +
@@ -950,14 +1249,27 @@
           (item.custom_place || item.stored ?
             '<button type="button" class="mini-btn" data-decor-reset>' +
             '重置</button>' : '') +
-          '</div>'
+          (item.stored ? '' :
+            '<button type="button" class="mini-btn" data-decor-look-open>' +
+            (item.is_picture ? '换画' : '外观') + '</button>') +
+          '</div>' +
+          (state.decorLookOpen === item.id && !item.stored ?
+            '<div class="decor-look-row" data-decor-look-id="' + escapeHtml(item.id) + '">' +
+            '<input type="text" maxlength="60" data-decor-look-text placeholder="' +
+            (item.is_picture ? '换成什么画面？如：海边日落、我俩的合照' : '换成什么样？如：浅蓝色条纹、奶白色') +
+            '" value="' + escapeHtml(item.look || '') + '">' +
+            '<button type="button" class="mini-btn" data-decor-look-apply>应用</button>' +
+            (item.look ? '<button type="button" class="mini-btn" data-decor-look-reset>原样</button>' : '') +
+            '</div>' : '')
         );
       });
       html.push('</div></div>');
     });
+    if (!query) html.push(decorChangesHtml());
     root.innerHTML = html.length
       ? html.join('')
       : '<div class="empty-next">没有匹配的家具。</div>';
+    bindDecorLooks(root);
     root.querySelectorAll('[data-decor-move]').forEach(function (button) {
       button.addEventListener('click', function () {
         var row = button.closest('[data-decor-id]');
@@ -985,6 +1297,113 @@
     });
   }
 
+  // 墙面、地板、地毯、窗帘：不是家具，按房间改
+  function decorSurfaceHtml() {
+    var surfaces = state.decorSurfaces || [];
+    if (!surfaces.length) return '';
+    var rooms = [];
+    surfaces.forEach(function (entry) { if (rooms.indexOf(entry.room) < 0) rooms.push(entry.room); });
+    var room = rooms.indexOf(state.decorSurfaceRoom) >= 0 ? state.decorSurfaceRoom
+      : rooms.indexOf(state.previewRoom) >= 0 ? state.previewRoom
+        : rooms.indexOf(((state.data || {}).now || {}).room) >= 0 ? state.data.now.room : rooms[0];
+    var parts = surfaces.filter(function (entry) { return entry.room === room; });
+    var part = parts.filter(function (entry) { return entry.part === state.decorSurfacePart; })[0] || parts[0];
+    return '<div class="item-group"><h4>墙面 · 地板 · 地毯 · 窗帘</h4>' +
+      '<div class="decor-look-row decor-surface-row">' +
+      '<select class="mini-btn" data-decor-surface-room>' + rooms.map(function (name) {
+        return '<option value="' + escapeHtml(name) + '"' + (name === room ? ' selected' : '') + '>' + escapeHtml(name) + '</option>';
+      }).join('') + '</select>' +
+      '<select class="mini-btn" data-decor-surface-part>' + parts.map(function (entry) {
+        return '<option value="' + escapeHtml(entry.part) + '"' + (entry === part ? ' selected' : '') + '>' +
+          escapeHtml(entry.name) + (entry.look ? ' ●' : '') + '</option>';
+      }).join('') + '</select>' +
+      '<input type="text" maxlength="60" data-decor-look-text placeholder="' +
+      (part.part === 'floor' ? '如：木地板、浅灰色瓷砖' : '如：奶白色、雾蓝色条纹') +
+      '" value="' + escapeHtml(part.look || '') + '">' +
+      '<button type="button" class="mini-btn" data-decor-surface-apply>应用</button>' +
+      (part.look ? '<button type="button" class="mini-btn" data-decor-surface-reset>原样</button>' : '') +
+      '</div></div>';
+  }
+
+  function decorChangesHtml() {
+    var changes = state.homeChanges || [];
+    if (!changes.length) return '';
+    return '<div class="item-group"><h4>最近的改动</h4><div class="decor-change-list">' +
+      changes.slice(0, 8).map(function (entry) {
+        var at = String(entry.at || '');
+        return '<div class="decor-change"><small>' + escapeHtml(at.slice(5, 10) + ' ' + at.slice(11, 16)) +
+          ' · ' + escapeHtml(entry.by || '她') + '</small>' + escapeHtml(entry.text || '') + '</div>';
+      }).join('') + '</div></div>';
+  }
+
+  function bindDecorLooks(root) {
+    root.querySelectorAll('[data-decor-look-open]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var row = button.closest('[data-decor-id]');
+        if (!row) return;
+        var id = row.getAttribute('data-decor-id');
+        state.decorLookOpen = state.decorLookOpen === id ? null : id;
+        renderDecorDrawer();
+        var input = document.querySelector('[data-decor-look-id] [data-decor-look-text]');
+        if (input) input.focus();
+      });
+    });
+    root.querySelectorAll('[data-decor-look-id]').forEach(function (row) {
+      var id = row.getAttribute('data-decor-look-id');
+      var input = row.querySelector('[data-decor-look-text]');
+      var apply = row.querySelector('[data-decor-look-apply]');
+      var reset = row.querySelector('[data-decor-look-reset]');
+      function send() { applyDecorLook({ item_id: id, content: input ? input.value : '' }, apply); }
+      if (apply) apply.addEventListener('click', send);
+      if (input) input.addEventListener('keydown', function (event) { if (event.key === 'Enter') send(); });
+      if (reset) reset.addEventListener('click', function () { applyDecorLook({ item_id: id, reset: true }, reset); });
+    });
+    var surface = root.querySelector('.decor-surface-row');
+    if (!surface) return;
+    var roomSelect = surface.querySelector('[data-decor-surface-room]');
+    var partSelect = surface.querySelector('[data-decor-surface-part]');
+    var text = surface.querySelector('[data-decor-look-text]');
+    var applySurface = surface.querySelector('[data-decor-surface-apply]');
+    var resetSurface = surface.querySelector('[data-decor-surface-reset]');
+    function target(extra) {
+      return Object.assign({ room: roomSelect.value, part: partSelect.value }, extra);
+    }
+    roomSelect.addEventListener('change', function () { state.decorSurfaceRoom = roomSelect.value; renderDecorDrawer(); });
+    partSelect.addEventListener('change', function () { state.decorSurfacePart = partSelect.value; renderDecorDrawer(); });
+    function sendSurface() { applyDecorLook(target({ content: text.value }), applySurface); }
+    applySurface.addEventListener('click', sendSurface);
+    text.addEventListener('keydown', function (event) { if (event.key === 'Enter') sendSurface(); });
+    if (resetSurface) resetSurface.addEventListener('click', function () { applyDecorLook(target({ reset: true }), resetSurface); });
+  }
+
+  // 主人在面板里直接改：换画面、换颜色花色、刷墙换地板；她聊天时会知道家里变了
+  function applyDecorLook(payload, button) {
+    if (!payload.reset && !String(payload.content || '').trim()) {
+      showToast('先写上要换成什么');
+      return;
+    }
+    if (button) button.disabled = true;
+    payload.persona = (state.data && state.data.persona) || '';
+    fetch('/api/decor/look', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '没改成');
+        showToast(data.message || '改好了');
+        state.decorLookOpen = null;
+        fetchHomeItems();
+        fetchState();
+        fetchDecorItems(state.decorMode);
+      })
+      .catch(function (error) {
+        if (button) button.disabled = false;
+        showToast(error && error.message ? error.message : '没改成');
+      });
+  }
+
   function openDecorDrawer() {
     state.decorMode = true;
     if (window.Room3D) Room3D.dragEnabled = true;
@@ -1004,9 +1423,9 @@
     var toggle = $('decor-toggle');
     if (toggle) toggle.classList.remove('active');
     var heading = document.querySelector('#item-drawer .drawer-head h3');
-    if (heading) heading.textContent = '可互动物品';
+    if (heading) heading.textContent = '家中物件';
     var search = $('item-search');
-    if (search) search.placeholder = '搜索家具...';
+    if (search) search.placeholder = '搜索家具或房间';
     toggleItemDrawer(false);
     renderScene(true);
   }
@@ -1197,8 +1616,8 @@
     if (toggle) toggle.textContent = '物品 ' + state.homeItems.length;
     var itemCount = $('item-count');
     if (itemCount) {
-      itemCount.textContent = '共 ' + state.homeItems.length + ' 件 · ' +
-        hotspotCount + ' 件家具可直接点击';
+      if (!state.decorMode) itemCount.textContent = state.homeItems.length + ' 件' +
+        (hotspotCount !== state.homeItems.length ? ' · 可互动 ' + hotspotCount + ' 件' : '');
     }
     var today = todayString();
     var wishCount = state.wishes.filter(function (wish) {
@@ -1232,6 +1651,48 @@
     node.classList.toggle('off', item.power_on === false);
   }
 
+  // 她不在家时（外出、在路上、旅行中）家里的东西她碰不到：后端会拒绝这些互动，这里提前说明并禁用按钮
+  function herAwayText() {
+    var data = state.data || {};
+    var now = data.now;
+    if (!now) return '';
+    var kind = String(now.kind || 'home');
+    if (kind === 'home') return '';
+    var travel = data.travel || {};
+    var onTrip = Boolean(travel.city) &&
+      ['depart', 'away', 'return'].indexOf(String(travel.phase || '')) >= 0;
+    var where = String(now.location || '').trim();
+    var detail = kind === 'transit' ? '在路上' : '';
+    if (onTrip) {
+      detail = '在' + travel.city + '旅行' + (detail ? '，' + detail : '');
+    } else if (where && kind !== 'transit') {
+      detail = '在' + where;
+    }
+    return herName() + (detail ? detail + '，' : '') + '家里暂时没人，等她回来再互动吧。';
+  }
+
+  function renderItemAway() {
+    var text = herAwayText();
+    var node = $('item-away');
+    if (node) {
+      node.innerHTML = text ? '<b>正在外出</b>' + escapeHtml(text) : '';
+      node.classList.toggle('hidden', !text);
+    }
+    var popover = $('item-popover');
+    if (popover) popover.classList.toggle('her-away', Boolean(text));
+    var buttons = [$('interact-action'), $('game-open')];
+    var actionBox = $('item-actions');
+    if (actionBox) {
+      Array.prototype.push.apply(buttons, actionBox.querySelectorAll('.pop-action'));
+    }
+    buttons.forEach(function (button) {
+      if (!button) return;
+      button.disabled = Boolean(text);
+      if (text) button.title = '她正在外出';
+      else if (button.title === '她正在外出') button.title = '';
+    });
+  }
+
   function updateItemView(item) {
     if (!item) return;
     state.selectedItem = item;
@@ -1240,6 +1701,7 @@
     renderItemActions(item);
     var interactButton = $('interact-action');
     if (interactButton) interactButton.textContent = interactLabelFor(item);
+    renderItemAway();
   }
 
   function openItem(itemId) {
@@ -1272,12 +1734,13 @@
     var gameBox = $('game-box');
     if (gameBox) gameBox.classList.toggle('hidden', !isGameItem(item));
     var gameOpen = $('game-open');
-    if (gameOpen) gameOpen.textContent = isBoardGame(item) ? '开一局桌游' : '和月月打游戏';
+    if (gameOpen) gameOpen.textContent = isBoardGame(item) ? '开一局桌游' : ('和' + herName() + '打游戏');
     renderItemState(item);
     renderItemActions(item);
     var interactButton = $('interact-action');
     if (interactButton) interactButton.textContent = interactLabelFor(item);
     setInteractionReply('');
+    renderItemAway();
     $('item-popover').classList.remove('hidden');
     $('item-drawer').classList.add('hidden');
   }
@@ -1410,17 +1873,67 @@
     }, thinking ? 60000 : 10000);
   }
 
+  function hideSpeech() {
+    clearTimeout(showSpeech._timer);
+    var bubble = $('speech-bubble');
+    if (bubble) {
+      bubble.classList.add('hidden');
+      bubble.classList.remove('thinking');
+    }
+  }
+
+  function addChatLine(kind, text) {
+    var log = $('talk-log');
+    var line = document.createElement('div');
+    line.className = 'chat-line ' + kind;
+    line.textContent = text;
+    log.appendChild(line);
+    while (log.childElementCount > 24) log.firstElementChild.remove();
+    log.scrollTop = log.scrollHeight;
+    return line;
+  }
+
+  function finishChat(text, failed) {
+    var scope = state.interaction;
+    var chat = scope.chat;
+    chat.pending.remove();
+    scope.chat = null;
+    $('talk-send').disabled = false;
+    if (failed) {
+      var line = addChatLine('notice', text);
+      var edit = document.createElement('button');
+      edit.type = 'button';
+      edit.textContent = '重新编辑';
+      edit.addEventListener('click', function () {
+        var input = $('talk-input');
+        if (input.value && input.value !== chat.text) {
+          showToast('输入框里还有草稿，请先处理草稿');
+          return;
+        }
+        input.value = chat.text;
+        input.focus();
+      });
+      line.appendChild(edit);
+      $('talk-log').scrollTop = $('talk-log').scrollHeight;
+    } else {
+      scope.previousChat = chat.id;
+      addChatLine('answer', text);
+    }
+  }
+
   function startInteraction(payload, label) {
+    // 返回 false 表示上一个互动还没结束、这次没有发出去；调用方据此决定是否显示「已互动」
     if (state.interaction.busy) {
       showToast('上一个互动还在等她回应');
-      return;
+      return false;
     }
-    state.interaction.busy = true;
+    var scope = state.interaction;
+    scope.busy = true;
     state.interaction.fromGift = false;
     state.interaction.affectionAction = payload && payload.affection_action
       ? String(payload.affection_action) : '';
     setInteractionReply('');
-    showSpeech('（' + (label || '她想了想') + '…）', true);
+    if (!scope.chat) showSpeech('（' + (label || '她想了想') + '…）', true);
     fetch('/api/interact', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1428,34 +1941,54 @@
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
-        if (!data.ok) throw new Error(data.error || '请求失败');
-        pollInteraction(data.id, Date.now());
+        if (scope !== state.interaction) return;
+        if (!data.ok || !data.id) throw new Error(data.error || '请求失败');
+        if (scope.chat) scope.chat.id = data.id;
+        pollInteraction(data.id, Date.now(), scope);
       })
       .catch(function (error) {
+        if (scope !== state.interaction) return;
         state.interaction.busy = false;
-        showSpeech('（没连上插件：' + error.message + '）');
+        if (scope.chat) finishChat('发送失败：' + error.message, true);
+        else showSpeech('（没连上插件：' + error.message + '）');
       });
+    return true;
   }
 
-  function pollInteraction(id, startedAt) {
+  function pollInteraction(id, startedAt, scope) {
+    if (scope !== state.interaction) return;
+    function retry(delay) {
+      if (Date.now() - startedAt >= INTERACT_TIMEOUT_MS) {
+        scope.busy = false;
+        scope.fromGift = false;
+        scope.affectionAction = '';
+        hideSpeech();
+        if (scope.chat) finishChat('等待超时，消息可能已送达', true);
+        else setInteractionReply('等待回复超时，请稍后再试');
+        return;
+      }
+      setTimeout(function () { pollInteraction(id, startedAt, scope); }, delay);
+    }
     fetch('/api/interact?id=' + encodeURIComponent(id), { cache: 'no-store' })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (scope !== state.interaction) return;
         if (data.ok && data.response) {
           finishInteraction(data.response);
           return;
         }
-        if (Date.now() - startedAt > INTERACT_TIMEOUT_MS) {
-          state.interaction.busy = false;
-          state.interaction.fromGift = false;
-          showSpeech('（她没听见…… 插件可能没在运行）');
-          return;
-        }
-        setTimeout(function () { pollInteraction(id, startedAt); }, 1200);
+        retry(1200);
       })
       .catch(function () {
-        setTimeout(function () { pollInteraction(id, startedAt); }, 2000);
+        if (scope === state.interaction) retry(2000);
       });
+  }
+
+  function interactionReplyText(response) {
+    if (!response || response.ok === false) throw new Error((response && response.error) || '互动处理失败，请稍后重试');
+    var text = response.speech || response.reply || response.text;
+    if (typeof text !== 'string' || !text.trim()) throw new Error('没有收到有效回复，请重试');
+    return text.trim();
   }
 
   function finishInteraction(response) {
@@ -1464,11 +1997,26 @@
     var affectionAction = state.interaction.affectionAction || '';
     state.interaction.fromGift = false;
     state.interaction.affectionAction = '';
-    var speech = String((response && response.speech) || '').trim();
-    showSpeech(speech || '（她笑了笑）');
+    var speech;
+    try {
+      speech = interactionReplyText(response);
+    } catch (error) {
+      if (state.interaction.chat) {
+        finishChat(error.message, true);
+        return;
+      }
+      setInteractionReply('互动失败：' + error.message);
+      showToast(error.message);
+      return;
+    }
+    if (state.interaction.chat) {
+      finishChat(speech, false);
+      return;
+    }
+    showSpeech(speech);
     if (affectionAction) {
       if (response && response.rejected) {
-        showToast('还需要再亲近一点');
+        showToast(response.required ? '还需要再亲近一点' : '她现在不方便');
       } else {
         showAffectionFeedback(
           affectionAction, speech, Number(response && response.affection_points) || 0
@@ -1476,7 +2024,7 @@
       }
     }
     if (fromGift) {
-      showToast(speech ? ('月月：' + speech.slice(0, 80)) : '月月接过了你递过去的东西');
+      showToast(speech ? ((herName() + '：') + speech.slice(0, 80)) : (herName() + '接过了你递过去的东西'));
     }
     // 对话框里只保留「菜品 + 回复」，食材、做法、库存变化都不再展示。
     var parts = [];
@@ -1518,8 +2066,20 @@
     if (!input) return;
     var text = String(input.value || '').trim();
     if (!text) return;
+    // 上一条还在等回复时保留输入框里的文字，不要吞掉
+    var scope = state.interaction;
+    if (scope.busy) {
+      showToast('上一个互动还在等她回应');
+      return;
+    }
+    var payload = { kind: 'chat', text: text };
+    if (scope.previousChat) payload.previous_chat = scope.previousChat;
+    addChatLine('mine', text);
+    scope.chat = { text: text, pending: addChatLine('pending', herName() + '正在输入…') };
+    $('talk-send').disabled = true;
     input.value = '';
-    startInteraction({ kind: 'chat', text: text }, '她正在听');
+    input.focus();
+    startInteraction(payload);
   }
 
   function interactItemAction(item, action, button) {
@@ -1534,7 +2094,7 @@
         ? String(item.actions[0]) : '';
     }
     if (item.generic_prop) {
-      startInteraction({
+      var started = startInteraction({
         kind: 'chat',
         item_name: item.name || '家具',
         room: String(item.room || ''),
@@ -1542,7 +2102,7 @@
           (item.name || '家具') + '旁边，想' + (chosen || '看看') +
           '，你在干嘛？'
       }, '她抬起头');
-      if (button) button.textContent = '已互动';
+      if (button && started) button.textContent = '已互动';
       return;
     }
     if (item.placed) {
@@ -1552,7 +2112,7 @@
         closeItem();
         return;
       }
-      startInteraction({
+      var started = startInteraction({
         kind: 'chat',
         item_id: item.id,
         item_name: item.name || '物品',
@@ -1561,13 +2121,13 @@
         text: '我在' + String(item.room || '') + '的' +
           (item.name || '这里') + '，你在干嘛？'
       }, '她看过来');
-      if (button) button.textContent = '已互动';
+      if (button && started) button.textContent = '已互动';
       return;
     }
     var isDish = String(item.id) === 'dining_table' ||
       String(item.name || '').indexOf('餐桌') >= 0;
     if (isDish) {
-      startInteraction({
+      var started = startInteraction({
         kind: 'chat',
         item_id: item.id,
         item_name: item.name || '',
@@ -1577,7 +2137,7 @@
           '边，想' + (chosen || '坐下待一会儿') + '，你在干嘛？'
       }, '她抬起头');
     } else {
-      startInteraction({
+      var started = startInteraction({
         kind: 'chat',
         item_id: item.id,
         item_name: item.name || '',
@@ -1587,7 +2147,7 @@
           '，想' + (chosen || '待一会儿') + '，你在干嘛？'
       }, '她抬起头');
     }
-    if (button) button.textContent = '已互动';
+    if (button && started) button.textContent = '已互动';
   }
 
   function sendItemWish(item, action, button) {
@@ -1606,7 +2166,7 @@
       }
       // 摆出来的物品不再走「愿望/实现」接口，直接和角色互动。
       var placedRoom = String(item.room || '');
-      startInteraction({
+      var started = startInteraction({
         kind: 'chat',
         item_id: item.id,
         item_name: item.name || '物品',
@@ -1614,7 +2174,7 @@
         action: placedAction,
         text: '我在' + placedRoom + '的' + (item.name || '这里') + '，你在干嘛？'
       }, '她看过来');
-      if (button) button.textContent = '已互动';
+      if (button && started) button.textContent = '已互动';
       return;
     }
     var selectedAction = action || (Array.isArray(item.actions) ? item.actions[0] : '') || '';
@@ -1625,10 +2185,10 @@
     return fetch('/api/item_wish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      // 不带 date：由后端按插件时区取今天，浏览器在别的时区时也不会被当成「过去的安排」
       body: JSON.stringify({
         item_id: item.id,
-        action: selectedAction,
-        date: todayString()
+        action: selectedAction
       })
     })
       .then(function (response) { return response.json(); })
@@ -1686,7 +2246,7 @@
         csvCell(item.unit || '')
       ].join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
@@ -1870,6 +2430,7 @@
     if (!drawer) return;
     var shouldShow = typeof show === 'boolean' ? show : drawer.classList.contains('hidden');
     drawer.classList.toggle('hidden', !shouldShow);
+    drawer.classList.toggle('furniture-catalog', !state.decorMode);
     if (shouldShow) {
       var search = $('item-search');
       if (search) search.value = state.itemQuery || '';
@@ -1882,7 +2443,7 @@
     var data = state.data;
     var pageParams = new URLSearchParams(window.location.search);
     if (pageParams.get('time') && data && data.now_time) return data.now_time;
-    var now = new Date();
+    var now = serverNow();
     return [now.getHours(), now.getMinutes(), now.getSeconds()]
       .map(function (n) { return String(n).padStart(2, '0'); })
       .join(':');
@@ -1913,173 +2474,37 @@
     if (old) old.remove();
   }
 
-  function renderNeedPills(needs) {
-    var root = $('need-pills');
-    if (!root) return;
-    if (!needs || typeof needs !== 'object') {
-      root.innerHTML = '';
-      return;
+  function describeCondition(data) {
+    var n = data.needs || {};
+    var health = (data.health || {}).status;
+    var feeling = [];
+    var sensations = [];
+    if (n.sick || health === 'sick' || n.fever) sensations.push(n.illness_label || '身体不太舒服');
+    else if (n.recovering || health === 'recovering') sensations.push('身体还在恢复');
+    else if (n.health != null && n.health < 55) sensations.push('身体有点不舒服');
+    if (data.now && data.now.state === 'sleep') {
+      feeling.push('正在睡觉');
+    } else {
+      if (n.mood != null) feeling.push(n.mood < 55 ? '心情有些低落' : n.mood >= 75 ? '心情很好' : '心情平静');
+      if (n.energy != null) feeling.push(n.energy < 50 ? '有点累了' : n.energy >= 75 ? '精神很好' : '精神还不错');
+      if (n.hydration != null && n.hydration < 50) sensations.push(n.hydration < 35 ? '很渴' : '有点口渴');
+      if (n.satiety != null && n.satiety < 50) sensations.push('肚子有点饿');
+      if (n.hygiene != null && n.hygiene < 45) sensations.push('想洗个澡');
     }
-    var meta = [
-      ['energy', '⚡', '精力'],
-      ['satiety', '🍚', '饱腹'],
-      ['hydration', '💧', '水分'],
-      ['hygiene', '🫧', '清洁'],
-      ['mood', '🙂', '心情'],
-      ['willingness', '✨', '意愿'],
-      ['health', '❤️', '健康']
-    ];
-    var labels = needs.labels || {};
-    var html = '';
-    meta.forEach(function (item) {
-      var value = Number(needs[item[0]]);
-      if (isNaN(value)) return;
-      var label = String(labels[item[0]] || '');
-      html += '<span class="need-pill ' + item[0] + '" title="' +
-        escapeHtml(item[2] + (label ? ' · ' + label : '')) + '">' +
-        item[1] + ' ' + Math.round(value) + '</span>';
-    });
-    if (needs.sick) {
-      var sickTitle = String(needs.illness_label || '生病中') +
-        (needs.sick_days > 1 ? ' · 第 ' + Math.round(Number(needs.sick_days)) + ' 天' : '') +
-        (Array.isArray(needs.symptoms) && needs.symptoms.length
-          ? ' · ' + needs.symptoms.join('、')
-          : '');
-      html += '<span class="need-pill sick" title="' + escapeHtml(sickTitle) + '">🤒 生病</span>';
-    } else if (needs.recovering) {
-      var recoverTitle = '恢复期' +
-        (needs.sick_days > 1 ? ' · 病程第 ' + Math.round(Number(needs.sick_days)) + ' 天' : '') +
-        (needs.recovery_days_left ? ' · 预计还需 ' + Math.round(Number(needs.recovery_days_left)) + ' 天' : '') +
-        (Array.isArray(needs.symptoms) && needs.symptoms.length
-          ? ' · ' + needs.symptoms.join('、')
-          : '');
-      html += '<span class="need-pill recovering" title="' + escapeHtml(recoverTitle) + '">🤒 恢复期</span>';
-    }
-    if (needs.weak_constitution) {
-      html += '<span class="need-pill weak" title="' +
-        escapeHtml('最近30天生病 ' + Math.round(Number(needs.recent_illness_days || 0)) + ' 天，身体底子有点虚') +
-        '">🫀 体虚</span>';
-    }
-    if (needs.social_hangover_yesterday) {
-      html += '<span class="need-pill social-hangover" title="' +
-        escapeHtml('昨天聊得太久，今天还有点没缓过来') +
-        '">😮‍💨 社交后劲</span>';
-    }
-    if (needs.need_solitude) {
-      html += '<span class="need-pill social-low" title="' +
-        escapeHtml('今天聊得太久，社交电量用完了，想安静待会儿') +
-        '">🔋 社交电量低</span>';
-    }
-    if (needs.socially_satisfied) {
-      html += '<span class="need-pill social-satisfied" title="' +
-        escapeHtml('最近 7 天和朋友见得挺多，心里踏实') +
-        '">🫂 社交满足</span>';
-    }
-    if (needs.evening_sleepiness) {
-      html += '<span class="need-pill evening-sleepiness" title="' +
-        escapeHtml('这个点有点困了，想早点睡') + '">🌙 困了</span>';
-    }
-    if (needs.morning_grogginess && !needs.morning_grogginess_relief) {
-      html += '<span class="need-pill morning-grogginess" title="' +
-        escapeHtml('昨晚没睡够，早上有点懵') + '">🥱 没睡醒</span>';
-    }
-    if (needs.afternoon_dip && !needs.afternoon_dip_relief) {
-      html += '<span class="need-pill afternoon-dip" title="' +
-        escapeHtml('午后有点犯困，效率不太高') + '">😴 午后犯困</span>';
-    }
-    if (needs.good_sleep_streak) {
-      var earlySleepDays = Math.max(0, Math.round(Number(needs.good_sleep_days_7d || 0)));
-      var earlySleepTitle = earlySleepDays > 0
-        ? '最近 7 天有 ' + earlySleepDays + ' 天睡得比较早，作息在往好的方向走'
-        : '连续几天睡得不晚，作息在往好的方向走';
-      html += '<span class="need-pill good-sleep" title="' +
-        escapeHtml(earlySleepTitle) + '">🌙 早睡</span>';
-    }
-    var debt = Number(needs.sleep_debt_minutes);
-    if (!isNaN(debt) && debt >= 60) {
-      var debtHours = (debt / 60).toFixed(1);
-      html += '<span class="need-pill debt" title="' +
-        escapeHtml('睡眠债 · 约 ' + debtHours + ' 小时') + '">💤 ' +
-        debtHours + 'h</span>';
-    }
-    var discomfort = Number(needs.discomfort_count);
-    if (!isNaN(discomfort) && discomfort >= 2) {
-      var discomfortNames = [];
-      if (needs.eye_strain) discomfortNames.push('眼睛酸');
-      if (needs.muscle_soreness) discomfortNames.push('肌肉酸痛');
-      if (needs.nap_inertia) discomfortNames.push('午睡发懵');
-      if (needs.stomach_discomfort) discomfortNames.push('肠胃不适');
-      if (needs.late_meal) discomfortNames.push('夜宵胃胀');
-      if (needs.breakfast_skipped) discomfortNames.push('没吃早饭');
-      if (needs.commute_fatigue) discomfortNames.push('通勤疲劳');
-      if (needs.bad_weather_commute) discomfortNames.push('雨天通勤');
-      if (needs.dehydration_headache) discomfortNames.push('缺水头痛');
-      if (needs.sunburn) discomfortNames.push('晒伤');
-      if (needs.sunburn_aftermath) discomfortNames.push('晒伤未退');
-      if (needs.reading_fatigue) discomfortNames.push('看书眼酸');
-      if (needs.tooth_sensitivity) discomfortNames.push('牙齿酸');
-      if (needs.body_odor) discomfortNames.push('身上有味道');
-      if (needs.stiff_neck) discomfortNames.push('肩颈发僵');
-      if (needs.overtraining) discomfortNames.push('运动过量');
-      if (needs.overtraining_yesterday) discomfortNames.push('昨天练太狠');
-      if (needs.afternoon_dip) discomfortNames.push('午后犯困');
-      if (needs.pollen_allergy) discomfortNames.push('花粉过敏');
-      var discomfortSeverity = discomfort >= 5
-        ? ' discomfort-high'
-        : (discomfort >= 3 ? ' discomfort-mid' : '');
-      html += '<span class="need-pill discomfort' + discomfortSeverity + '" title="' +
-        escapeHtml('不适 · ' + discomfortNames.join('、')) + '">🩹 ' +
-        Math.round(discomfort) + '</span>';
-    }
-    root.innerHTML = html;
+    return feeling.concat(sensations).join('，');
   }
 
   function renderCompactStatus(data) {
     var brief = $('status-brief');
-    var dot = $('status-dot');
     if (!brief) return;
-    var now = data.now || null;
-    var needs = data.needs || {};
-    var labels = needs.labels || {};
-    var money = data.money || {};
-    var affection = data.affection || {};
-    var kind = now ? now.kind : 'home';
-    var parts = [
-      kind === 'outside' ? '外出' : kind === 'transit' ? '路上' : '在家',
-      '精力 ' + Number(needs.energy == null ? 0 : needs.energy),
-      '饱腹 ' + Number(needs.satiety == null ? 0 : needs.satiety),
-      '心情 ' + Number(needs.mood == null ? 0 : needs.mood)
-    ];
-    var balance = Number(money.balance);
-    if (!isNaN(balance)) parts.push('💰 ' + balance);
-    var score = Number(affection.score);
-    if (!isNaN(score)) parts.push('💗 ' + (affection.level || '') + ' ' + score);
-    var lowNeeds = [
-      ['精力', needs.energy], ['饱腹', needs.satiety],
-      ['水分', needs.hydration], ['心情', needs.mood],
-      ['健康', needs.health], ['清洁', needs.hygiene]
-    ].filter(function (item) {
-      return item[1] != null && Number(item[1]) < 30;
-    });
-    if (lowNeeds.length) {
-      parts.push('⚠️ ' + lowNeeds.slice(0, 2).map(function (item) {
-        return item[0];
-      }).join('、') + '偏低');
-      brief.title = '需要关注：' + lowNeeds.map(function (item) {
-        return item[0] + ' ' + Math.round(Number(item[1]));
-      }).join('、');
-    } else {
-      brief.title = '查看完整状态';
-    }
-    brief.textContent = parts.join(' · ');
-    if (dot) {
-      dot.className = 'status-dot ' + (
-        kind === 'outside' ? 'outside' : kind === 'transit' ? 'transit' : 'home'
-      ) + (lowNeeds.length ? ' warning' : '');
-    }
-    if (!$('status-modal').classList.contains('hidden')) {
-      renderStatusModal();
-    }
+    var dot = $('status-dot');
+    var kind = (data.now || {}).kind || 'home';
+    var place = kind === 'outside' ? '外出' : kind === 'transit' ? '路上' : '在家';
+    var condition = describeCondition(data);
+    brief.textContent = [place, condition].filter(Boolean).join(' · ');
+    brief.title = condition || '查看完整状态';
+    if (dot) dot.className = 'status-dot ' + kind;
+    if (!$('status-modal').classList.contains('hidden')) renderStatusModal();
   }
 
   function statusMetric(label, value) {
@@ -2087,145 +2512,22 @@
       '</small><b>' + escapeHtml(String(value)) + '</b></div>';
   }
 
-  function statusMeter(label, value, desc) {
-    var number = Number(value);
-    var percent = isNaN(number) ? 0 : Math.max(0, Math.min(100, number));
-    var tone = percent >= 70 ? 'good' : percent >= 40 ? 'mid' : 'low';
-    return '<div class="status-meter"><div class="status-meter-head"><small>' +
-      escapeHtml(label) + '</small><b>' +
-      (isNaN(number) ? '--' : Math.round(number) + ' · ' + (desc || '')) +
-      '</b></div><div class="status-meter-bar"><span class="' + tone +
-      '" style="width:' + percent + '%"></span></div></div>';
-  }
-
-  function trendRangeDays() {
-    var value = Number(state.statusTrendRange);
-    return [7, 14, 30].indexOf(value) >= 0 ? value : 7;
-  }
-
-  function exportStatusTrend() {
-    var metric = state.statusTrendMetric || 'mood';
-    var labels = { mood: '心情', energy: '精力', satiety: '饱腹', hydration: '水分', health: '健康' };
-    var range = trendRangeDays();
-    var rows = ((state.data && state.data.mood_history) || []).slice(-range);
-    if (!rows.length) {
-      showToast('还没有可导出的记录');
-      return;
-    }
-    var day = new Date().toISOString().slice(0, 10);
-    var lines = ['日期,' + labels[metric]];
-    rows.forEach(function (entry) {
-      var value = entry[metric] == null ? '' : entry[metric];
-      lines.push(String(entry.date || '') + ',' + value);
-    });
-    var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
-      type: 'text/csv;charset=utf-8'
-    });
-    var url = URL.createObjectURL(blob);
-    var link = document.createElement('a');
-    link.href = url;
-    link.download = '虚拟人生-' + labels[metric] + '-' + day + '.csv';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-    showToast('状态趋势已导出');
-  }
-
-  function statusTrend(history) {
-    var metric = state.statusTrendMetric || 'mood';
-    var range = trendRangeDays();
-    var labels = { mood: '心情', energy: '精力', satiety: '饱腹', hydration: '水分', health: '健康' };
-    var switchHtml = '<div class="status-trend-switch">' + [
-      ['mood', '心情'], ['energy', '精力'], ['satiety', '饱腹'], ['hydration', '水分'], ['health', '健康']
-    ].map(function (item) {
-      return '<button type="button" data-status-metric="' + item[0] + '"' +
-        (metric === item[0] ? ' class="active"' : '') + '>' + item[1] + '</button>';
-    }).join('') + '</div>';
-    var rangeHtml = '<div class="status-trend-range">' + [7, 14, 30].map(function (days) {
-      return '<button type="button" data-status-range="' + days + '"' +
-        (range === days ? ' class="active"' : '') + '>' + days + '天</button>';
-    }).join('') + '</div>';
-    var exportHtml = '<button type="button" class="status-trend-export" ' +
-      'data-status-export="1">导出</button>';
-    var entries = (history || []).filter(function (entry) {
-      return entry && entry[metric] != null;
-    }).slice(-range);
-    var head = '<div class="status-trend-head"><small>最近 ' + range + ' 天' +
-      labels[metric] + '</small><div class="status-trend-controls">' +
-      switchHtml + rangeHtml + exportHtml + '</div></div>';
-    if (!entries.length) {
-      return '<div class="status-trend metric-' + metric + '">' + head +
-        '<p class="memory-empty">还没有这项记录。</p></div>';
-    }
-    var width = 100;
-    var height = 34;
-    var values = entries.map(function (entry) {
-      return Math.max(0, Math.min(100, Number(entry[metric]) || 0));
-    });
-    var average = values.reduce(function (sum, value) {
-      return sum + value;
-    }, 0) / values.length;
-    var points = values.map(function (value, index) {
-      var x = entries.length === 1 ? width / 2 : index / (entries.length - 1) * width;
-      var y = height - value / 100 * height;
-      return x.toFixed(1) + ',' + y.toFixed(1);
-    }).join(' ');
-    var averageY = (height - average / 100 * height).toFixed(1);
-    var last = entries[entries.length - 1];
-    var latest = Number(values[values.length - 1]).toFixed(0);
-    var delta = Number(values[values.length - 1]) - Number(values[0]);
-    var deltaText = (delta >= 0 ? '+' : '') + delta.toFixed(0);
-    return '<div class="status-trend metric-' + metric + '">' + head +
-      '<div class="status-trend-value">' + latest +
-      '<small>平均 ' + average.toFixed(0) + ' · 较起点 ' + deltaText + '</small></div>' +
-      '<svg viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none">' +
-      '<line class="status-trend-average" x1="0" y1="' + averageY +
-      '" x2="100" y2="' + averageY + '"/>' +
-      '<polyline points="' + points + '"/></svg>' +
-      '<div class="status-trend-dates"><span>' +
-      escapeHtml(String(entries[0].date || '').slice(5)) + '</span><span>' +
-      escapeHtml(String(last.date || '').slice(5)) + '</span></div></div>';
-  }
-
-  function statusLowTips(needs) {
-    var checks = [
-      ['energy', '精力偏低，去床上休息一会儿。'],
-      ['satiety', '饱腹偏低，去厨房吃点东西。'],
-      ['hydration', '水分偏低，去冰箱拿点喝的。'],
-      ['mood', '心情偏低，去阳台或咖啡馆散散心。'],
-      ['health', '健康偏低，记得按时吃饭和休息。'],
-      ['hygiene', '清洁偏低，去浴室洗漱一下。']
-    ];
-    var tips = checks.filter(function (item) {
-      return needs[item[0]] != null && Number(needs[item[0]]) < 30;
-    }).map(function (item) {
-      return item[1];
-    });
-    if (!tips.length) return '';
-    return '<div class="status-low-tips"><h5>需要关注</h5>' +
-      tips.map(function (tip) {
-        return '<p>' + escapeHtml(tip) + '</p>';
-      }).join('') + '</div>';
-  }
-
   function renderStatusModal() {
     var body = $('status-modal-body');
     if (!body) return;
     var data = state.data || {};
     var now = data.now || null;
-    var needs = data.needs || {};
-    var labels = needs.labels || {};
-    var money = data.money || {};
+    var condition = describeCondition(data);
     var affection = data.affection || {};
     var userState = data.user_state || {};
     var html = '<div class="status-hero"><div><small>现在</small><b>' +
       escapeHtml(now ? (now.activity || '自由时间') : '今日还没有日程') +
       '</b><span>' + escapeHtml(now ? (now.location || '未知') : '等待生成') +
-      '</span></div><div class="status-hero-side">' +
+      '</span>' + (condition ? '<span class="status-feeling">' + escapeHtml(condition) + '</span>' : '') +
+      '</div><div class="status-hero-side">' +
       (userState.sleeping ? '<span class="status-sleep">主人在睡</span>' : '') +
-      '<span>' + escapeHtml(now ? (AVAIL_LABEL[now.availability] || now.availability || '--') : '--') +
-      ' 可打扰度</span></div></div>';
+      '<span>' + escapeHtml(now ? ({ blocked: '暂时别打扰', low: '回消息会慢些', normal: '可以聊几句', high: '现在有空' }[now.availability] || '') : '') +
+      '</span></div></div>';
     var weather = data.weather || {};
     var outfit = data.outfit || {};
     var weatherText = weather.condition
@@ -2244,30 +2546,13 @@
     }).join('') + '</div>';
     var timelineItems = data.timeline || [];
     if (timelineItems.length) {
-      var planCounts = { home: 0, outside: 0, transit: 0, sleep: 0 };
-      var planMinutes = 0;
-      timelineItems.forEach(function (item) {
-        if (planCounts[item.kind] != null) planCounts[item.kind] += 1;
-        planMinutes += Math.max(
-          0,
-          Number(item.end_min || 0) - Number(item.start_min || 0)
-        );
+      var next = timelineItems.find(function (item) {
+        return data.now && item.start === data.now.end;
       });
-      html += '<div class="status-plan-summary clickable" ' +
-        'data-status-plan="1" role="button" tabindex="0" ' +
-        'title="查看今日日程"><small>今日日程</small><b>' +
-        timelineItems.length + ' 段</b><span>在家 ' + planCounts.home +
-        ' · 外出 ' + planCounts.outside + ' · 路上 ' + planCounts.transit +
-        ' · 共 ' + Math.round(planMinutes / 60 * 10) / 10 + ' 小时</span>' +
-        (data.now
-          ? '<span class="status-plan-now">现在：' +
-            escapeHtml(data.now.activity || '一段日程') +
-            (data.now.location
-              ? ' · ' + escapeHtml(data.now.location)
-              : '') +
-            '</span>'
-          : '') +
-        '</div>';
+      html += '<div class="status-plan-summary clickable" data-status-plan="1" role="button" tabindex="0">' +
+        '<small>今日日程</small><b>' + (next
+          ? '接下来 · ' + escapeHtml(next.start + ' ' + next.activity)
+          : '查看完整日程') + '</b></div>';
     }
     var outfitItems = outfit.items || [];
     if (outfitItems.length) {
@@ -2333,47 +2618,6 @@
           return '<span>' + escapeHtml(text) + '</span>';
         }).join('') + '</div></div>';
     }
-    var walletInfo = data.wallet || {};
-    if (walletInfo.balance != null) {
-      var walletBalance = Math.round(Number(walletInfo.balance) * 100) / 100;
-      var walletGoal = walletInfo.goal;
-      var walletGoalHtml = '';
-      if (walletGoal && Number(walletGoal.target || 0) > 0) {
-        var walletTarget = Number(walletGoal.target);
-        var walletProgress = Number(
-          walletGoal.progress == null ? walletBalance : walletGoal.progress
-        );
-        var walletPercent = Math.max(0, Math.min(100, Math.round(
-          walletProgress / walletTarget * 100
-        )));
-        var walletAchieved = Boolean(walletGoal.achieved) ||
-          walletProgress >= walletTarget;
-        walletGoalHtml = '<span> · 目标 ' +
-          escapeHtml(String(walletGoal.name || '')) + ' ' +
-          Math.round(walletProgress) + '/' +
-          Math.round(walletTarget) +
-          (walletAchieved
-            ? ' · 已达成'
-            : ' · 还差 ' + Math.round(walletTarget - walletProgress)) +
-          '</span>' +
-          '<div class="status-wallet-progress"><span style="width:' +
-          walletPercent + '%"></span></div>';
-      }
-      var walletTodayHtml = '';
-      var walletTodayExpense = Number(walletInfo.today_expense || 0);
-      var walletTodayIncome = Number(walletInfo.today_income || 0);
-      if (walletTodayExpense > 0) {
-        walletTodayHtml = '<span class="status-wallet-today">今日支出 -' +
-          Math.round(walletTodayExpense * 100) / 100 + ' 元</span>';
-      } else if (walletTodayIncome > 0) {
-        walletTodayHtml = '<span class="status-wallet-today">今日收入 +' +
-          Math.round(walletTodayIncome * 100) / 100 + ' 元</span>';
-      }
-      html += '<div class="status-wallet clickable" data-status-wallet="1" ' +
-        'role="button" tabindex="0" title="打开钱包"><small>钱包</small><b>' +
-        escapeHtml(String(walletBalance)) + ' 元</b>' +
-        walletTodayHtml + walletGoalHtml + '</div>';
-    }
     var statusTodayReading = periodBookReadingLabel(1);
     var statusReadingStreak = bookReadingStreak();
     var statusReadingGoal = Math.max(1, Number(state.readingGoal) || 30);
@@ -2411,26 +2655,6 @@
         (Number(healthInfo.recovery_required_days || 0) > 0
           ? ' · 还需 ' + Number(healthInfo.recovery_required_days) + ' 天'
           : ''));
-    } else if (Number(healthInfo.recent_illness_days || 0) > 0) {
-      healthParts.push('最近 30 天生病 ' +
-        Number(healthInfo.recent_illness_days) + ' 天');
-    }
-    if (healthInfo.weak_constitution) {
-      healthParts.push('身体底子偏弱');
-    }
-    var statusRecoveryLog = Array.isArray(healthInfo.recovery_log)
-      ? healthInfo.recovery_log : [];
-    var statusLatestRecovery = statusRecoveryLog.length &&
-      statusRecoveryLog[statusRecoveryLog.length - 1] &&
-      typeof statusRecoveryLog[statusRecoveryLog.length - 1] === 'object'
-      ? statusRecoveryLog[statusRecoveryLog.length - 1] : null;
-    if (statusLatestRecovery &&
-        (healthStatus === 'sick' || healthStatus === 'recovering')) {
-      var statusRecoveryActions = Array.isArray(statusLatestRecovery.actions)
-        ? statusLatestRecovery.actions : [];
-      if (statusRecoveryActions.length) {
-        healthParts.push('今日恢复 ' + statusRecoveryActions.length + ' 项');
-      }
     }
     if (healthParts.length) {
       html += '<div class="status-health clickable" data-status-health="1" ' +
@@ -2440,18 +2664,6 @@
           return '<span>' + escapeHtml(text) + '</span>';
         }).join('') + '</div></div>';
     }
-    html += '<div class="status-grid status-meters">' + [
-      ['精力', needs.energy, labels.energy],
-      ['饱腹', needs.satiety, labels.satiety],
-      ['水分', needs.hydration, labels.hydration],
-      ['心情', needs.mood, labels.mood],
-      ['意愿', needs.willingness, labels.willingness],
-      ['健康', needs.health, labels.health],
-      ['清洁', needs.hygiene, labels.hygiene]
-    ].map(function (row) {
-      return statusMeter(row[0], row[1], row[2]);
-    }).join('') + '</div>';
-    html += statusLowTips(needs);
     var worldEvent = data.world_event || {};
     if (worldEvent.title || worldEvent.summary) {
       html += '<div class="status-world clickable" data-status-world="1" ' +
@@ -2460,29 +2672,25 @@
         escapeHtml(worldEvent.title || '今日小事') + '</b><p>' +
         escapeHtml(worldEvent.summary || '') + '</p></div>';
     }
-    html += '<div class="status-wallet">' + [
-      ['钱包', (money.balance == null ? '--' : money.balance + ' 元')],
-      ['关系', (affection.level || '陌生') + ' · ' + (affection.score == null ? '--' : affection.score)],
+    html += '<div class="status-relations">' + [
+      ['关系', affection.level || '陌生'],
       ['认识', (affection.days_known == null ? '--' : affection.days_known + ' 天')],
       ['称呼', affection.nickname || '主人']
     ].map(function (row) {
       return statusMetric(row[0], row[1]);
     }).join('') + '</div>';
-    if (needs.summary) {
-      html += '<div class="status-summary">' + escapeHtml(needs.summary) + '</div>';
-    }
-    html += statusTrend(data.mood_history || []);
     html += '<div class="status-quick">' + [
-      ['wallet-toggle', '💰 钱包'],
+      ['shop-toggle', '🛍️ 商店'],
       ['garage-toggle', '🚗 车库'],
       ['cook-open', '🍳 做饭'],
       ['trips-open', '✈️ 旅行'],
       ['affection-pill', '💗 关系'],
-      ['system-toggle', '⚙️ 系统']
+      ['health-open', '❤️ 健康'],
+      ['weekly-toggle', '📊 周报']
     ].map(function (item) {
       return '<button type="button" data-status-target="' + item[0] + '">' +
         item[1] + '</button>';
-    }).join('') + '</div>';
+    }).join('') + '<button type="button" data-status-activity>🌱 动态</button></div>';
     var statusActivityContent = state.statusActivityHtml ||
       (state.statusActivityLoaded
         ? ''
@@ -2562,6 +2770,7 @@
 
   function openFunctionMenu() {
     $('function-menu').classList.remove('hidden');
+    $('function-menu').scrollTop = 0;
   }
 
   function closeFunctionMenu() {
@@ -2674,7 +2883,6 @@
         markerImage.src = 'assets/character_daily.png';
       };
     }
-    renderNeedPills(data.needs);
     var persona = data.persona || '未连接';
     $('persona').textContent = persona;
     $('marker-name').textContent = persona;
@@ -2727,9 +2935,8 @@
           ? String(walletBalance)
           : walletBalance.toFixed(2);
         moneyPill.textContent = '💰 ' + walletText + ' 元';
-      } else {
-        moneyPill.classList.add('hidden');
       }
+      moneyPill.classList.toggle('hidden', isNaN(walletBalance));
     }
     var affectionPill = $('affection-pill');
     if (affectionPill) {
@@ -2738,12 +2945,12 @@
       if (!isNaN(score)) {
         affectionPill.textContent = '💗 ' + (affection.level || '') + ' ' + score;
         affectionPill.title = '好感度 ' + score + ' / 1000';
-      } else {
-        affectionPill.classList.add('hidden');
       }
+      affectionPill.classList.toggle('hidden', isNaN(score));
     }
     if ($('interact-action') && state.selectedItem) {
       $('interact-action').textContent = interactLabelFor(state.selectedItem);
+      renderItemAway();  // 弹窗开着时她出门或回家了，提示和按钮跟着变
     }
     var cycle = $('persona-cycle');
     if (data.personas && data.personas.length > 1) {
@@ -3285,7 +3492,7 @@
   function renderGarageRoom() {
     // Share the car's parked/out state with the 1F garage room (2D plan, close-up and 3D).
     var shared = (state.data && state.data.garage) || {}, sharedVehicle = shared.vehicle || {};
-    window.VirtualLifeGarage = {
+    window.SimLifeGarage = {
       mode: sharedVehicle.status === 'out' ? 'out' : 'parked|' + (sharedVehicle.plate || ''),
       plate: sharedVehicle.plate || '',
       vehicles: (shared.vehicles || []).map(function (item) {
@@ -3310,7 +3517,7 @@
     state.lastGarageStatus = isOut ? 'out' : 'parked';
     room.classList.toggle('is-out', isOut);
     if (isOut) {
-      var who = trip.driver === 'master' ? '主人开车' : '月月载你';
+      var who = trip.driver === 'master' ? '主人开车' : (herName() + '载你');
       status.textContent = '车不在 · ' + who + '去' +
         (trip.destination || '兜风') + ' · 预计 ' +
         garageTime(trip.eta) + ' 回来' +
@@ -3379,6 +3586,8 @@
       state.previewFloor || '',
       state.homeItems.length,
       placedSignature(),
+      window.SimLifeHomeArt ? SimLifeHomeArt.signature(state.homeItems) : '',
+      window.SimLifeHomeFinish ? SimLifeHomeFinish.signature(state.homeItems, state.homeSurfaces) : '',
       window.SceneStudio ? sceneEnvironment().signature : ''
     ].join('|');
   }
@@ -3407,7 +3616,11 @@
       state.indoorView ? 'indoor' : 'outdoor',
       state.homeItems.length,
       placedSignature(),
-      window.SceneStudio ? sceneEnvironment().signature : ''
+      window.SimLifeHomeArt ? SimLifeHomeArt.signature(state.homeItems) : '',
+      window.SimLifeHomeFinish ? SimLifeHomeFinish.signature(state.homeItems, state.homeSurfaces) : '',
+      window.SceneStudio ? sceneEnvironment().signature : '',
+      // 画面模式切换或 3D 脚本加载完成时要重画场景
+      (use3D() ? '3d' : '2d') + (lazy3d.worldReady ? '+world' : '')
     ].join('|');
   }
 
@@ -3483,9 +3696,11 @@
   // ---------------------------------------------------------------------------
   // 画面模式（性能模式）：自动 / 3D / 2D
   //
-  // 3D 场景脚本（room-3d-models、room-3d-atmosphere、room-3d-outdoor、destination-3d、
-  // bedroom-3d，合计约 0.5 MB，另需约 2 MB 的 three.js）不再随页面一起加载。index.html
-  // 里把它们写成 <script type="text/x-lazy-3d" data-src="…">，只有需要 3D 时才按顺序注入。
+  // 3D 场景脚本不随页面一起加载。index.html 里把它们写成
+  // <script type="text/x-lazy-3d" data-src="…" [data-group="world"]>，需要 3D 时才按顺序注入：
+  // core 组（room-3d-models、room-3d-atmosphere、bedroom-3d，约 0.2 MB，外加约 0.7 MB 的
+  // three.js）用于家里的房间；world 组（room-3d-outdoor、destination-3d，约 0.3 MB）
+  // 只在去户外、车库、阳台 / 露台时才加载。
   //
   // “自动”在以下情况默认用 2D：浏览器不支持 WebGL、开启了省流量、内存 ≤ 4 GB、
   // CPU ≤ 4 核，或面板不是在本机 / 局域网打开（远程访问时加载 3D 资源很慢）。
@@ -3493,7 +3708,7 @@
   // ---------------------------------------------------------------------------
   var RENDER_MODES = ['auto', '3d', '2d'];
   var RENDER_MODE_LABEL = { auto: '自动', '3d': '3D', '2d': '2D' };
-  var lazy3d = { promise: null, ready: false, failed: false };
+  var lazy3d = { promise: null, ready: false, failed: false, worldPromise: null, worldReady: false, worldFailed: false };
 
   function storedRenderMode() {
     try {
@@ -3547,11 +3762,19 @@
     return !state.autoRenderReason;
   }
 
-  // 渲染时使用：想要 3D 且 3D 脚本已经就绪。未就绪时顺便开始加载，加载完会重新渲染。
+  // 渲染时使用：想要 3D 且家里房间用的 3D 脚本已经就绪。未就绪时顺便开始加载，加载完会重新渲染。
   function use3D() {
     if (!want3D() || lazy3d.failed) return false;
     if (lazy3d.ready) return true;
-    ensure3DScripts();
+    ensure3DScripts('core');
+    return false;
+  }
+
+  // 户外目的地、车库、阳台 / 露台还需要 world 组（room-3d-outdoor、destination-3d）。
+  function use3DWorld() {
+    if (!use3D()) return false;
+    if (lazy3d.worldReady) return true;
+    if (!lazy3d.worldFailed) ensure3DScripts('world');
     return false;
   }
 
@@ -3566,23 +3789,67 @@
     });
   }
 
-  function ensure3DScripts() {
-    if (lazy3d.promise) return lazy3d.promise;
-    var placeholders = Array.prototype.slice.call(document.querySelectorAll('script[type="text/x-lazy-3d"][data-src]'));
-    lazy3d.promise = placeholders.reduce(function (chain, node) {
-      return chain.then(function () { return loadScriptInOrder(node.getAttribute('data-src')); });
-    }, Promise.resolve()).then(function () {
-      lazy3d.ready = !!window.Room3D;
-      if (!lazy3d.ready) throw new Error('3D 模块未注册');
-      wire3D();
-      render();
-    }).catch(function (error) {
-      lazy3d.failed = true;
-      console.warn('[VirtualLife UI] 3D 场景加载失败，改用 2D', error);
-      showToast('3D 场景加载失败，已改用 2D');
-      render();
+  function lazyPlaceholders(group) {
+    return Array.prototype.slice.call(document.querySelectorAll('script[type="text/x-lazy-3d"][data-src]')).filter(function (node) {
+      return (node.getAttribute('data-group') || 'core') === group;
     });
-    return lazy3d.promise;
+  }
+
+  function loadGroup(group) {
+    return lazyPlaceholders(group).reduce(function (chain, node) {
+      return chain.then(function () { return loadScriptInOrder(node.getAttribute('data-src')); });
+    }, Promise.resolve());
+  }
+
+  // 按需分两组加载：core = 家里房间（模型、光照、3D 引擎），world = 户外与目的地。
+  function ensure3DScripts(group) {
+    applyQuality3D();
+    if (!lazy3d.promise) {
+      lazy3d.promise = loadGroup('core').then(function () {
+        lazy3d.ready = !!window.Room3D;
+        if (!lazy3d.ready) throw new Error('3D 模块未注册');
+        wire3D();
+        render();
+      }).catch(function (error) {
+        lazy3d.failed = true;
+        console.warn('[模拟人生 面板] 3D 场景加载失败，改用 2D', error);
+        showToast('3D 场景加载失败，已改用 2D');
+        render();
+      });
+    }
+    if (group !== 'world') return lazy3d.promise;
+    if (!lazy3d.worldPromise) {
+      lazy3d.worldPromise = lazy3d.promise.then(function () {
+        if (!lazy3d.ready) return;
+        return loadGroup('world').then(function () {
+          lazy3d.worldReady = true;
+          render();
+        });
+      }).catch(function (error) {
+        lazy3d.worldFailed = true;
+        console.warn('[模拟人生 面板] 户外 3D 场景加载失败，户外改用 2D', error);
+        render();
+      });
+    }
+    return lazy3d.worldPromise;
+  }
+
+  // 3D 画质：high / balanced / low，可用 localStorage 的 vl-3d-quality 手动指定。
+  function quality3D() {
+    try {
+      var stored = localStorage.getItem('vl-3d-quality');
+      if (stored === 'high' || stored === 'balanced' || stored === 'low') return stored;
+    } catch (error) { /* 忽略本地存储异常 */ }
+    var nav = window.navigator || {};
+    var cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : 0;
+    var memory = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 0;
+    if ((cores && cores <= 4) || (memory && memory <= 4)) return 'low';
+    if (cores >= 8 && (!memory || memory >= 8)) return 'high';
+    return 'balanced';
+  }
+
+  function applyQuality3D() {
+    if (!window.__VL_3D_QUALITY) window.__VL_3D_QUALITY = quality3D();
   }
 
   function renderModeLabel() {
@@ -3604,13 +3871,13 @@
     state.renderMode = next;
     try { localStorage.setItem('vl-render', next); } catch (error) { /* 忽略本地存储异常 */ }
     applyRenderMode();
-    if (want3D()) ensure3DScripts();
+    if (want3D()) ensure3DScripts('core');
     showToast(renderModeLabel() + (next === '2d' ? '，更省电、加载更快' : ''));
     render();
   }
 
   function roomScene(room, now) {
-    if (use3D() && window.Bedroom3D && Bedroom3D.supports && Bedroom3D.supports(room) && !state.placement) return Bedroom3D.markup(now, state.homeItems, sceneEnvironment(), (state.data || {}).appearance, room);
+    if ((/阳台|露台/.test(room) ? use3DWorld() : use3D()) && window.Bedroom3D && Bedroom3D.supports && Bedroom3D.supports(room) && !state.placement) return Bedroom3D.markup(now, state.homeItems, sceneEnvironment(), (state.data || {}).appearance, room);
     if (window.SceneStudio) return SceneStudio.room(room, now, state.homeItems, sceneEnvironment(), (state.data || {}).appearance);
     var roomClass = ROOM_CLASS[room] || 'living';
     var key = activityKey(now && now.activity);
@@ -3643,7 +3910,7 @@
         '<div class="furn toilet"></div>',
         '<div class="furn towel"></div>',
         '<div class="furn tub"><i class="water"></i><i class="faucet"></i></div>',
-        '<div class="bath-avatar"><img src="' + characterArtSrc() + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt=""></div>',
+        '<div class="bath-avatar"><img src="' + escapeHtml(characterArtSrc()) + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt=""></div>',
         '<div class="room-rug bath-mat"></div>',
         '<div class="room-label">' + label + '<small>在家 · ' + activity + '</small></div>',
         effects,
@@ -4099,6 +4366,24 @@
     ].join('');
   }
 
+  // 乘车场景画她实际坐的那辆车：打车 → 出租车；否则用车库里开出去的车（目的地或车名对得上的优先），
+  // 再看活动里提到的车，默认白色小车。座位：主人开车坐副驾，她自己开坐驾驶座，出租车坐后排。
+  var RIDE_KEYS = { car_white: 'white', car_jeep: 'jeep', car_sports: 'sports' };
+  function carRide(activity) {
+    var text = String(activity || '');
+    if (/打车|出租|网约|的士/.test(text)) return 'taxi|rear';
+    var garage = (state.data && state.data.garage) || state.garageData || {};
+    var list = (garage.vehicles || []).filter(function (v) { return v && RIDE_KEYS[v.id]; });
+    var mentions = function (v) { return !!(v.name && text.indexOf(v.name) >= 0); };
+    var out = list.filter(function (v) { return v.status === 'out'; });
+    var car = out.filter(function (v) { return mentions(v) || (v.destination && text.indexOf(v.destination) >= 0); })[0] ||
+      list.filter(mentions)[0] || out[0] || null;
+    var key = car ? RIDE_KEYS[car.id] : /吉普/.test(text) ? 'jeep' : /跑车/.test(text) ? 'sports' : 'white';
+    var master = /主人开|主人.{0,4}载|载她|搭车|蹭车/.test(text) || !!(car && car.status === 'out' && car.driver === 'master');
+    var seat = !master && /开(?:车|吉普|跑车|白色小车)|驾车|驾驶|自驾|自己开/.test(text) ? 'driver' : 'passenger';
+    return key + '|' + seat;
+  }
+
   function outdoorScene(key, now, preview) {
     var label = sceneLabel(key);
     var city = (now && now.city) || '';
@@ -4111,9 +4396,10 @@
     ]);
     var journeyMode = key === 'transit' ? SceneStudio.travelMode(preview ? null : now) : '';
     if (journeyMode) walking = journeyMode === 'walk' || journeyMode === 'cycle';
+    var ride = journeyMode === 'car' ? carRide(activity) : '';
     var characterClass = 'scene-character' + (walking ? ' walking' : '');
     var wrapClass = 'scene-character-wrap' + (walking ? ' walking' : '');
-    var statusText = preview ? '预览' : journeyMode ? ({walk:'步行中',cycle:'骑行中',bus:'乘公交中',car:'乘车中',rail:'乘列车中'}[journeyMode]) : walking ? '走路中' : travelKeys[key] ? '旅行中' : '外出中';
+    var statusText = preview ? '预览' : journeyMode ? (/^taxi/.test(ride) ? '乘出租车中' : /driver$/.test(ride) ? '开车中' : {walk:'步行中',cycle:'骑行中',bus:'乘公交中',car:'乘车中',rail:'乘列车中'}[journeyMode]) : walking ? '走路中' : travelKeys[key] ? '旅行中' : '外出中';
     var extra = key === 'beach' ? 'beach-sun' : '';
     var environment = sceneEnvironment();
     var band = environment.band;
@@ -4137,7 +4423,7 @@
       '<div class="scene-ambient">' + sceneAmbient() + '</div>',
       '<div class="' + wrapClass + '">',
       (walking ? '<div class="walk-dust"><i></i><i></i><i></i></div>' : ''),
-      '<div class="' + characterClass + '"><img src="' + characterArtSrc() + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt="白紫固定立绘"></div>',
+      '<div class="' + characterClass + '"><img src="' + escapeHtml(characterArtSrc()) + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt="白紫固定立绘"></div>',
       '<div class="scene-effects">' + effectsMarkup(effectKey, 66, 58) + '</div>',
       '</div>',
       '<div class="scene-label"><span class="scene-label-icon">' + sceneIconSvg(key) +
@@ -4146,12 +4432,12 @@
         '</div>',
       '</div>'
     ].join('');
-    return destination3d(key, 'outdoor', label, statusText, environment, html2d, sceneInteriorName(key) ? 'indoor' : '', journeyMode);
+    return destination3d(key, 'outdoor', label, statusText, environment, html2d, sceneInteriorName(key) ? 'indoor' : '', ride ? 'car|' + ride : journeyMode);
   }
 
   // 3D outing scenes (assets/destination-3d.js); the 2D art above stays as the fallback.
   function destination3d(key, view, label, status, environment, html2d, toggleTo, mode) {
-    if (!use3D() || !window.Room3D || !Room3D.destinationMarkup || !Room3D.supportsDestination(key, view)) return html2d;
+    if (!use3DWorld() || !window.Room3D || !Room3D.destinationMarkup || !Room3D.supportsDestination(key, view)) return html2d;
     var toggle = toggleTo ? '<button type="button" class="scene-mode-toggle" data-scene-mode="' + toggleTo + '">' + (toggleTo === 'indoor' ? '室内' : '室外') + '</button>' : '';
     var labelHtml = '<div class="scene-label"><span class="scene-label-icon">' + sceneIconSvg(key) + '</span>' + escapeHtml(label) + '<small>' + escapeHtml(status) + '</small>' + toggle + '</div>';
     var appearance = (state.data && state.data.appearance) || {};
@@ -4180,7 +4466,7 @@
       '<div class="scene-indoor-wash"></div>',
       SceneStudio.badge(environment),
       '<div class="scene-character-wrap">',
-      '<div class="scene-character"><img src="' + characterArtSrc() + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt="白紫固定立绘"></div>',
+      '<div class="scene-character"><img src="' + escapeHtml(characterArtSrc()) + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt="白紫固定立绘"></div>',
       '<div class="scene-effects">' + effectsMarkup(effectKey, 66, 58) + '</div>',
       '</div>',
       '<div class="scene-label"><span class="scene-label-icon">' + sceneIconSvg(key) +
@@ -4651,11 +4937,23 @@
 
   var cookState = {
     dishes: [],
+    unavailable: [],
+    dishesRequest: 0,
+    dishesError: '',
+    loadingDishes: false,
+    query: '',
+    shoppingItems: [],
+    shoppingNextAt: '',
+    canRequestShopping: false,
+    shoppingRequest: null,
+    scheduledMeals: [],
     dish: null,
     games: [],
     gameIndex: 0,
     scores: [],
     result: null,
+    submission: null,
+    serving: null,
     pollTimer: 0,
     stopHandler: null
   };
@@ -4675,17 +4973,36 @@
     clearCookRuntime();
     clearCookPoll();
     cookState.dishes = [];
+    cookState.unavailable = [];
+    cookState.dishesError = '';
+    cookState.loadingDishes = true;
+    cookState.query = '';
+    cookState.shoppingItems = [];
+    cookState.shoppingNextAt = '';
+    cookState.canRequestShopping = false;
+    cookState.shoppingRequest = null;
+    cookState.scheduledMeals = [];
     cookState.dish = null;
     cookState.games = [];
     cookState.gameIndex = 0;
     cookState.scores = [];
     cookState.result = null;
+    cookState.submission = null;
+    cookState.serving = null;
     cookState.stopHandler = null;
     state.cookFilter = 'all';
+    state.cookCuisine = 'all';
+    $('cook-cuisine').innerHTML = '<option value="all">全部菜系</option>';
+    $('cook-search').value = '';
+    $('cook-count').textContent = '';
+    $('cook-unavailable').hidden = true;
+    $('cook-unavailable').open = false;
+    $('cook-shopping').hidden = true;
+    $('cook-shopping').open = false;
     document.querySelectorAll('[data-cook-filter]').forEach(function (button) {
       button.classList.toggle('active', button.getAttribute('data-cook-filter') === 'all');
     });
-    $('cook-sub').textContent = '冰箱里能做这些菜';
+    resetCookCustom();
     $('cook-dishes').innerHTML = '<div class="cook-loading">打开冰箱看看有什么...</div>';
     $('cook-dish-step').classList.remove('hidden');
     $('cook-game-step').classList.add('hidden');
@@ -4701,6 +5018,10 @@
     clearCookRuntime();
     clearCookPoll();
     cookState.stopHandler = null;
+    cookState.submission = null;
+    cookState.serving = null;
+    cookState.dishesRequest++;
+    cookState.shoppingRequest = null;
     $('cook-modal').classList.add('hidden');
   }
 
@@ -4718,16 +5039,60 @@
   }
 
   function loadCookDishes() {
-    fetch('/api/cooking/dishes?persona=' + encodeURIComponent(state.persona || ''), { cache: 'no-store' })
+    var request = ++cookState.dishesRequest;
+    return fetch('/api/cooking/dishes?persona=' + encodeURIComponent(state.persona || ''), { cache: 'no-store' })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (request !== cookState.dishesRequest) return;
         if (!data.ok) throw new Error(data.error || '读取失败');
         cookState.dishes = Array.isArray(data.dishes) ? data.dishes : [];
+        cookState.unavailable = Array.isArray(data.unavailable) ? data.unavailable : [];
+        cookState.dishesError = '';
+        cookState.loadingDishes = false;
+        cookState.shoppingItems = Array.isArray(data.shopping_requests) ? data.shopping_requests : [];
+        cookState.shoppingNextAt = data.shopping_next_at === null ? null : String(data.shopping_next_at || '');
+        cookState.canRequestShopping = Boolean(data.can_request_shopping);
+        cookState.scheduledMeals = Array.isArray(data.scheduled_meals) ? data.scheduled_meals : [];
+        renderCookCuisines(data.cuisines);
         renderCookDishes();
       })
       .catch(function (error) {
-        $('cook-dishes').innerHTML = '<div class="cook-empty">冰箱打不开了：' +
-          escapeHtml(error.message) + '</div>';
+        if (request !== cookState.dishesRequest) return;
+        cookState.dishes = [];
+        cookState.unavailable = [];
+        cookState.scheduledMeals = [];
+        cookState.dishesError = error.message || '读取失败';
+        cookState.loadingDishes = false;
+        renderCookDishes();
+      });
+  }
+
+  function changeCookShopping(payload) {
+    if (cookState.shoppingRequest) return;
+    var request = {};
+    cookState.shoppingRequest = request;
+    cookState.dishesRequest++;
+    renderCookDishes();
+    return postJson('/api/cooking/shopping', payload)
+      .then(function (data) {
+        if (request !== cookState.shoppingRequest) return;
+        if (!data.ok) throw new Error(data.error || '采购清单保存失败');
+        cookState.shoppingItems = data.shopping_requests || [];
+        if (payload.dish && !data.ready) {
+          $('cook-shopping').open = true;
+          showToast('已加入下次日程采购');
+        } else if (data.ready) {
+          showToast('这道菜的食材已经齐全');
+        }
+        return loadCookDishes();
+      })
+      .catch(function (error) {
+        if (request === cookState.shoppingRequest) showToast(error.message || '采购清单保存失败');
+      })
+      .finally(function () {
+        if (request !== cookState.shoppingRequest) return;
+        cookState.shoppingRequest = null;
+        renderCookDishes();
       });
   }
 
@@ -4805,7 +5170,7 @@
         (item.ingredients || []).join('、')
       ].map(csvCell).join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
@@ -4820,27 +5185,132 @@
     showToast('下厨记录已导出');
   }
 
-  function renderCookDishes() {
-    var root = $('cook-dishes');
-    var filter = state.cookFilter || 'all';
-    var dishes = (cookState.dishes || []).filter(function (dish) {
-      if (filter === 'all') return true;
-      return (dish.meals || []).indexOf(filter) >= 0;
+  function renderCookCuisines(cuisines) {
+    var names = [];
+    var source = (Array.isArray(cuisines) ? cuisines : []).concat(
+      (cookState.dishes || []).map(function (dish) { return dish.cuisine || '家常菜'; })
+    );
+    source.forEach(function (name) {
+      if (typeof name === 'string' && name.trim() && names.indexOf(name.trim()) < 0) names.push(name.trim());
     });
+    $('cook-cuisine').innerHTML = '<option value="all">全部菜系</option>' + names.map(function (name) {
+      return '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + '</option>';
+    }).join('');
+    if (names.indexOf(state.cookCuisine) < 0) state.cookCuisine = 'all';
+    $('cook-cuisine').value = state.cookCuisine || 'all';
+  }
+
+  function normalizeCookSearch(value) {
+    return String(value || '').normalize('NFKC').toLowerCase().trim();
+  }
+
+  function cookSearchTerms(value) {
+    return normalizeCookSearch(value).split(/[\s,、;]+/).filter(Boolean);
+  }
+
+  function setCookQuery(value) {
+    var query = cookSearchTerms(value).join(' ');
+    if (query === cookState.query) return;
+    cookState.query = query;
+    $('cook-unavailable').open = Boolean(query);
+    renderCookDishes();
+  }
+
+  function filterCookDishes(dishes, meal, cuisine, query) {
+    var terms = cookSearchTerms(query);
+    return (dishes || []).filter(function (dish) {
+      if (meal && meal !== 'all' && !(dish.meals || []).includes(meal)) return false;
+      if (cuisine && cuisine !== 'all' && (dish.cuisine || '家常菜') !== cuisine) return false;
+      if (!terms.length) return true;
+      var names = [dish.name].concat(
+        dish.ingredients || [], dish.seasonings || [],
+        dish.resolved_ingredients || [], dish.resolved_seasonings || [],
+        dish.missing_ingredients || [], dish.missing_seasonings || []
+      );
+      var text = normalizeCookSearch(names.join('\n'));
+      return terms.every(function (term) { return text.includes(term); });
+    });
+  }
+
+  function renderCookDishes() {
+    if (cookState.loadingDishes) return;
+    var root = $('cook-dishes');
+    var missingPanel = $('cook-unavailable');
+    var shoppingPanel = $('cook-shopping');
+    if (cookState.dishesError) {
+      $('cook-count').textContent = '';
+      missingPanel.hidden = true;
+      shoppingPanel.hidden = true;
+      root.innerHTML = '<div class="cook-empty">菜谱读取失败：' +
+        escapeHtml(cookState.dishesError) + '</div>';
+      return;
+    }
+    var filter = state.cookFilter || 'all';
+    var cuisine = state.cookCuisine || 'all';
+    var query = cookState.query;
+    var dishes = filterCookDishes(cookState.dishes, filter, cuisine, query);
+    var readyNames = new Set(dishes.map(function (dish) { return dish.name; }));
+    var unavailable = filterCookDishes(cookState.unavailable, filter, cuisine, query).filter(function (dish) {
+      return !readyNames.has(dish.name);
+    });
+    var readOnly = Boolean(state.data && state.data.preview);
+    var disabled = cookState.shoppingRequest ? ' disabled' : '';
+    var shoppingItems = cookState.shoppingItems;
+    shoppingPanel.hidden = !shoppingItems.length;
+    $('cook-shopping-count').textContent = '采购清单（' + shoppingItems.length + ' 项）';
+    var nextTrip = (cookState.shoppingNextAt || '').match(/^\d{4}-(\d{2})-(\d{2})T(\d{2}:\d{2})$/);
+    var shoppingStatus = cookState.canRequestShopping ? '等待生成买菜日程' : '日程采购已关闭';
+    if (cookState.shoppingNextAt === null) shoppingStatus = '暂时无法核对采购日程';
+    if (nextTrip) {
+      shoppingStatus = '预计 ' + Number(nextTrip[1]) + ' 月 ' + Number(nextTrip[2]) + ' 日 ' + nextTrip[3] + ' 入库';
+    }
+    $('cook-shopping-status').textContent = shoppingStatus;
+    $('cook-shopping-items').innerHTML = shoppingItems.map(function (name) {
+      return '<li><span>' + escapeHtml(name) + '</span>' + (readOnly ? '' :
+        '<button type="button" class="mini-btn" data-remove-grocery="' + escapeHtml(name) + '"' +
+        ' aria-label="移除' + escapeHtml(name) + '"' + disabled + '>移除</button>') + '</li>';
+    }).join('');
+    missingPanel.hidden = !unavailable.length;
+    if (!dishes.length && unavailable.length) missingPanel.open = true;
+    $('cook-unavailable-count').textContent = '缺料菜谱（' + unavailable.length + ' 道）';
+    $('cook-unavailable-list').innerHTML = unavailable.map(function (dish) {
+      var ingredients = dish.missing_ingredients || [];
+      var seasonings = dish.missing_seasonings || [];
+      var missing = [ingredients.length && ('缺食材：' + ingredients.join('、')),
+        seasonings.length && ('缺调料：' + seasonings.join('、'))]
+        .filter(Boolean).join(' · ');
+      var queued = ingredients.concat(seasonings).every(function (name) {
+        return shoppingItems.indexOf(name) >= 0;
+      });
+      var action = !cookState.canRequestShopping || readOnly ? '' :
+        '<button type="button" class="mini-btn" data-shop-dish="' + escapeHtml(dish.name) + '"' +
+        (queued ? ' disabled' : disabled) + '>' + (queued ? '已在采购清单' : '加入采购清单') + '</button>';
+      return '<li><strong>' + escapeHtml(dish.name) + '</strong><span>' + escapeHtml(missing) +
+        '</span>' + action + '</li>';
+    }).join('');
+    $('cook-count').textContent = '可制作 ' + dishes.length + ' 道';
     if (!dishes.length) {
-      root.innerHTML = '<div class="cook-empty">' +
-        (filter === 'all'
+      if (query && !unavailable.length) {
+        root.innerHTML = '<div class="cook-empty"><p>当前筛选下没有匹配的菜谱。</p>' +
+          '<button type="button" class="mini-btn" data-cook-clear-search>清除搜索</button></div>';
+        return;
+      }
+      root.innerHTML = unavailable.length ? '' : '<div class="cook-empty">' +
+        (!cookState.dishes.length
           ? '冰箱里凑不出一整道菜，先去买菜吧。'
-          : '这个时段没有合适的菜。') + '</div>';
+          : '当前餐次和菜系没有食材齐全的菜，换个筛选或补充食材吧。') + '</div>';
       return;
     }
     root.innerHTML = dishes.map(function (dish) {
       var ingredients = (dish.ingredients || []).join('、');
       var meals = (dish.meals || []).join(' / ');
       return '<button type="button" class="cook-dish" data-name="' + escapeHtml(dish.name) + '">' +
-        ItemArtwork.draw(dish, 'dish') + '<span class="cook-dish-name">' + escapeHtml(dish.name) + '</span>' +
-        '<span class="cook-dish-meta">食材：' + escapeHtml(ingredients) + '</span>' +
-        '<span class="cook-dish-foot"><span>' + escapeHtml(dish.method || '家常做法') + '</span>' +
+        ItemArtwork.draw(dish, 'dish') + '<span class="cook-dish-name">' + escapeHtml(dish.name) +
+        (dish.custom ? '<em class="cook-tag">自制</em>' : '') + '</span>' +
+        '<span class="cook-dish-meta">食材：' + escapeHtml(ingredients) +
+        (dish.seasonings && dish.seasonings.length ? '；调料：' + escapeHtml(dish.seasonings.join('、')) : '') + '</span>' +
+        '<span class="cook-dish-foot"><span>' + escapeHtml(dish.cuisine || '家常菜') + ' · ' +
+        escapeHtml(dish.method || '家常做法') + '</span>' +
         '<em>' + escapeHtml(meals) + '</em></span></button>';
     }).join('');
   }
@@ -4855,11 +5325,22 @@
     }
     if (!dish) return;
     clearCookRuntime();
+    clearCookPoll();
+    cookState.serving = null;
     cookState.dish = dish;
+    var choices = cookState.scheduledMeals.filter(function (meal) { return meal.dish === dish.name; });
+    var mealSelect = $('cook-meal-event');
+    mealSelect.innerHTML = '<option value="">单独下厨</option>' + choices.map(function (meal) {
+      return '<option value="' + escapeHtml(meal.id) + '">日程' + escapeHtml(meal.meal) +
+        ' · ' + escapeHtml(String(meal.end_at).slice(11)) + ' 结束</option>';
+    }).join('');
+    mealSelect.value = '';
+    $('cook-plan-meal').classList.toggle('hidden', !choices.length);
     cookState.games = COOK_GAMES.slice();
     cookState.gameIndex = 0;
     cookState.scores = [];
     cookState.result = null;
+    cookState.submission = null;
     $('cook-dish-step').classList.add('hidden');
     $('cook-game-step').classList.remove('hidden');
     $('cook-result-step').classList.add('hidden');
@@ -5132,31 +5613,67 @@
   }
 
   function finishCookGame() {
+    if (!cookState.dish || cookState.submission) return;
     clearCookRuntime();
     var total = 0;
     var count = cookState.scores.length;
     for (var i = 0; i < count; i++) total += cookState.scores[i];
     var average = Math.round(total / Math.max(1, count));
+    cookState.submission = {
+      dish: cookState.dish.name,
+      score: average,
+      persona: String(state.persona || ''),
+      meal_event_id: $('cook-meal-event').value || '',
+      request_id: 'cook-' + (typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)),
+      pending: false,
+      done: false
+    };
+    submitCookResult(cookState.submission);
+  }
+
+  function submitCookResult(submission) {
+    if (submission !== cookState.submission || submission.pending || submission.done) return;
+    submission.pending = true;
     $('cook-game-step').classList.add('hidden');
     $('cook-result-step').classList.remove('hidden');
     $('cook-result-dish').innerHTML = '<div class="cook-cooking">正在尝味道...</div>';
     $('cook-taste').innerHTML = '';
     $('cook-reply').classList.add('hidden');
     $('cook-reply').textContent = '';
-    fetch('/api/cooking/cook', {
+    $('cook-serve').classList.add('hidden');
+    var url = '/api/cooking/cook' + (submission.persona ? '?persona=' + encodeURIComponent(submission.persona) : '');
+    return fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dish: cookState.dish.name, score: average })
+      body: JSON.stringify({ dish: submission.dish, score: submission.score, request_id: submission.request_id,
+                             meal_event_id: submission.meal_event_id })
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
-        if (!data.ok) throw new Error(data.error || '做菜失败');
+        if (submission !== cookState.submission) return;
+        if (!data.ok) {
+          var failure = new Error(data.error || '做菜失败');
+          failure.mealUnavailable = data.code === 'meal_unavailable';
+          throw failure;
+        }
+        submission.done = true;
         cookState.result = data;
         renderCookResult(data);
       })
       .catch(function (error) {
-        $('cook-result-dish').innerHTML = '<div class="cook-empty">' +
-          escapeHtml(error.message) + '</div>';
+        if (submission !== cookState.submission) return;
+        var saveSeparately = error.mealUnavailable && submission.meal_event_id;
+        $('cook-result-dish').innerHTML = '<div class="cook-empty">' + escapeHtml(error.message) +
+          '</div><button type="button" id="cook-retry-same">' +
+          (saveSeparately ? '按单独下厨保存' : '重试保存这次结果') + '</button>';
+        $('cook-retry-same').addEventListener('click', function () {
+          if (saveSeparately) submission.meal_event_id = '';
+          submitCookResult(submission);
+        });
+      })
+      .finally(function () {
+        submission.pending = false;
       });
   }
 
@@ -5168,16 +5685,19 @@
       '<button type="button" class="cook-result-card" id="cook-result-card">' +
       '<span class="cook-result-emoji">🍲</span>' +
       '<span class="cook-result-info"><b>' + escapeHtml(dish.name || '') + '</b>' +
-      '<small>食材：' + escapeHtml((dish.ingredients || []).join('、')) + '</small>' +
-      '<small>' + escapeHtml(dish.method || '家常做法') + '</small></span></button>';
+      '<small>食材：' + escapeHtml((dish.ingredients || []).join('、')) +
+      (dish.seasonings && dish.seasonings.length ? '；调料：' + escapeHtml(dish.seasonings.join('、')) : '') + '</small>' +
+      '<small>' + escapeHtml(dish.method || '家常做法') + '</small>' +
+      (dish.description ? '<small>' + escapeHtml(dish.description) + '</small>' : '') + '</span></button>';
     $('cook-taste').innerHTML =
       '<div class="cook-taste-line"><span class="cook-grade grade-' + escapeHtml(taste.grade || 'C') + '">' +
       escapeHtml(taste.grade || '') + '</span><b>' + escapeHtml(taste.label || '') + '</b>' +
       '<span class="cook-score">' + escapeHtml(String(taste.score != null ? taste.score : '')) +
-      ' 分</span></div><p>' + escapeHtml(taste.comment || '') + '</p>';
+      ' 分</span></div><p>' + escapeHtml(taste.comment || '') + '</p>' +
+      (data.scheduled_meal ? '<p>已计入日程' + escapeHtml(data.scheduled_meal.meal) + '，食材已结算。</p>' : '');
     $('cook-serve').classList.remove('hidden');
     $('cook-serve').disabled = false;
-    $('cook-serve').textContent = '点这道菜，叫月月来吃饭';
+    $('cook-serve').textContent = ('点这道菜，叫' + herName() + '来吃饭');
     $('cook-reply').classList.add('hidden');
     $('cook-reply').textContent = '';
     var card = $('cook-result-card');
@@ -5185,47 +5705,57 @@
   }
 
   function serveCookedDish() {
-    if (!cookState.result || cookState.pollTimer) return;
+    if (!cookState.result || cookState.serving) return;
+    var invitation = { result: cookState.result };
+    cookState.serving = invitation;
     var dish = cookState.result.dish || {};
     var taste = cookState.result.taste || {};
     $('cook-serve').disabled = true;
     $('cook-serve').textContent = '去叫她了...';
     $('cook-reply').classList.remove('hidden');
-    $('cook-reply').textContent = '她正往餐桌这边走...';
+    $('cook-reply').textContent = '正在传达用餐邀请...';
     fetch('/api/cooking/serve', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dish: dish.name, taste: taste })
+      body: JSON.stringify({ dish: dish.name, taste: taste,
+        cooking_request_id: (cookState.submission && cookState.submission.request_id) || '' })
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (cookState.serving !== invitation) return;
         if (!data.ok) throw new Error(data.error || '呼叫失败');
-        pollCookReply(data.id, Date.now());
+        pollCookReply(data.id, Date.now(), invitation);
       })
       .catch(function (error) {
+        if (cookState.serving !== invitation) return;
+        cookState.serving = null;
         $('cook-serve').disabled = false;
         $('cook-serve').textContent = '再叫她一次';
         $('cook-reply').textContent = '没叫应：' + error.message;
       });
   }
 
-  function pollCookReply(id, startedAt) {
+  function pollCookReply(id, startedAt, invitation) {
+    if (cookState.serving !== invitation) return;
     cookState.pollTimer = window.setTimeout(function () {
+      if (cookState.serving !== invitation) return;
       fetch('/api/interact?id=' + encodeURIComponent(id), { cache: 'no-store' })
         .then(function (response) { return response.json(); })
         .then(function (data) {
+          if (cookState.serving !== invitation) return;
           if (!data.ok) throw new Error(data.error || '读取失败');
           if (data.pending) {
             if (Date.now() - startedAt > 45000) throw new Error('她好像没听见');
-            pollCookReply(id, startedAt);
+            pollCookReply(id, startedAt, invitation);
             return;
           }
-          var reply = data.response || {};
-          $('cook-reply').textContent = reply.speech || reply.reply || reply.text || '她过来了。';
-          $('cook-serve').textContent = '她已经上桌了';
+          $('cook-reply').textContent = interactionReplyText(data.response);
+          $('cook-serve').textContent = '已收到她的回复';
           clearCookPoll();
         })
         .catch(function (error) {
+          if (cookState.serving !== invitation) return;
+          cookState.serving = null;
           $('cook-serve').disabled = false;
           $('cook-serve').textContent = '再叫她一次';
           $('cook-reply').textContent = '没叫应：' + error.message;
@@ -5241,6 +5771,228 @@
     }
   }
 
+  // ---------------------------------------------------------------- 自制菜品
+  // Pick ingredients, seasonings and a method from the fridge; the AI invents the dish;
+  // it is saved as a recipe, then cooked with the same three mini-games as any other dish.
+
+  var cookPick = { ingredients: [], seasonings: [], method: '' };
+  var cookPantry = { ingredients: [], seasonings: [], methods: [], saved: [], limits: { ingredients: 8, seasonings: 4, note: 40 } };
+  var cookCustomBusy = false;
+
+  function setCookTab(tab) {
+    var custom = tab === 'custom';
+    $('cook-fridge-pane').classList.toggle('hidden', custom);
+    $('cook-custom-pane').classList.toggle('hidden', !custom);
+    document.querySelectorAll('[data-cook-tab]').forEach(function (button) {
+      var on = button.getAttribute('data-cook-tab') === tab;
+      button.classList.toggle('active', on);
+      button.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    $('cook-sub').textContent = custom ? '自己搭一道菜' : '冰箱里能做这些菜';
+    if (custom) loadCookPantry();
+  }
+
+  function resetCookCustom() {
+    cookPick = { ingredients: [], seasonings: [], method: '' };
+    cookCustomBusy = false;
+    $('cook-custom-note').value = '';
+    $('cook-custom-status').textContent = '';
+    $('cook-custom-status').classList.remove('bad');
+    $('cook-custom-result').classList.add('hidden');
+    $('cook-custom-result').innerHTML = '';
+    $('cook-custom-go').disabled = false;
+    setCookTab('fridge');
+  }
+
+  function loadCookPantry() {
+    fetch('/api/cooking/pantry', { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '读取失败');
+        cookPantry = data;
+        // something eaten since the last visit can no longer be picked
+        var has = function (list, name) { return list.some(function (item) { return item.name === name; }); };
+        cookPick.ingredients = cookPick.ingredients.filter(function (name) { return has(data.ingredients, name); });
+        cookPick.seasonings = cookPick.seasonings.filter(function (name) { return has(data.seasonings, name); });
+        renderCookPantry();
+      })
+      .catch(function (error) {
+        setCookCustomStatus('冰箱打不开了：' + error.message, true);
+      });
+  }
+
+  function setCookCustomStatus(text, bad) {
+    var status = $('cook-custom-status');
+    status.textContent = text || '';
+    status.classList.toggle('bad', !!bad);
+  }
+
+  function cookChip(item, kind, picked) {
+    var quantity = item.quantity != null ? ' · ' + item.quantity + (item.unit || '') : '';
+    return '<button type="button" class="cook-chip' + (picked ? ' on' : '') + '" data-kind="' + kind +
+      '" data-name="' + escapeHtml(item.name) + '" aria-pressed="' + (picked ? 'true' : 'false') + '">' +
+      escapeHtml(item.name) + (kind === 'method' ? '' : '<small>' + escapeHtml(quantity) + '</small>') + '</button>';
+  }
+
+  function renderCookPantry() {
+    var limits = cookPantry.limits || {};
+    $('cook-ingredients').innerHTML = cookPantry.ingredients.length
+      ? cookPantry.ingredients.map(function (item) {
+        return cookChip(item, 'ingredient', cookPick.ingredients.indexOf(item.name) >= 0);
+      }).join('')
+      : '<span class="cook-empty">冰箱里没有食材了，先去买菜吧。</span>';
+    $('cook-seasonings').innerHTML = cookPantry.seasonings.length
+      ? cookPantry.seasonings.map(function (item) {
+        return cookChip(item, 'seasoning', cookPick.seasonings.indexOf(item.name) >= 0);
+      }).join('')
+      : '<span class="cook-empty">没有调料；不选也行，会只用盐、水、油。</span>';
+    $('cook-methods').innerHTML = (cookPantry.methods || []).map(function (name) {
+      return cookChip({ name: name }, 'method', cookPick.method === name);
+    }).join('');
+    $('cook-pick-ing-count').textContent = cookPick.ingredients.length + ' / ' + (limits.ingredients || 8);
+    $('cook-pick-sea-count').textContent = cookPick.seasonings.length + ' / ' + (limits.seasonings || 4);
+    $('cook-custom-note').maxLength = limits.note || 40;
+    renderCookSaved();
+  }
+
+  function toggleCookPick(kind, name) {
+    var limits = cookPantry.limits || {};
+    if (kind === 'method') {
+      cookPick.method = cookPick.method === name ? '' : name;
+    } else {
+      var list = kind === 'ingredient' ? cookPick.ingredients : cookPick.seasonings;
+      var limit = kind === 'ingredient' ? (limits.ingredients || 8) : (limits.seasonings || 4);
+      var index = list.indexOf(name);
+      if (index >= 0) {
+        list.splice(index, 1);
+      } else if (list.length >= limit) {
+        setCookCustomStatus((kind === 'ingredient' ? '食材' : '调料') + '最多选 ' + limit + ' 样', true);
+        return;
+      } else {
+        list.push(name);
+      }
+    }
+    setCookCustomStatus('');
+    renderCookPantry();
+  }
+
+  function generateCookDish() {
+    if (cookCustomBusy) return;
+    if (!cookPick.ingredients.length) {
+      setCookCustomStatus('至少选一样食材', true);
+      return;
+    }
+    if (!cookPick.method) {
+      setCookCustomStatus('选一个做法', true);
+      return;
+    }
+    cookCustomBusy = true;
+    $('cook-custom-go').disabled = true;
+    $('cook-custom-result').classList.add('hidden');
+    setCookCustomStatus('AI 正在想这道菜，通常要十来秒……');
+    postJson('/api/cooking/custom', {
+      ingredients: cookPick.ingredients,
+      seasonings: cookPick.seasonings,
+      method: cookPick.method,
+      note: $('cook-custom-note').value.trim()
+    })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '没想出来');
+        setCookCustomStatus('想好了');
+        renderCookCustomResult(data.dish);
+        loadCookPantry();
+        loadCookDishes();
+      })
+      .catch(function (error) {
+        setCookCustomStatus(error.message || '没想出来', true);
+      })
+      .then(function () {
+        cookCustomBusy = false;
+        $('cook-custom-go').disabled = false;
+      });
+  }
+
+  function renderCookCustomResult(dish) {
+    var box = $('cook-custom-result');
+    var parts = (dish.ingredients || []).join('、') + (dish.seasonings && dish.seasonings.length
+      ? '；调料：' + dish.seasonings.join('、') : '');
+    box.innerHTML =
+      '<h4>' + escapeHtml(dish.name) + ' <small>' + escapeHtml(dish.cuisine || '自制') + ' · ' +
+      escapeHtml(dish.method || '') + '</small></h4>' +
+      (dish.description ? '<p>' + escapeHtml(dish.description) + '</p>' : '') +
+      '<small>食材：' + escapeHtml(parts) + '</small>' +
+      '<ol>' + (dish.steps || []).map(function (step) { return '<li>' + escapeHtml(step) + '</li>'; }).join('') + '</ol>' +
+      '<button type="button" class="cook-main-btn" id="cook-custom-start">开始做</button>';
+    box.classList.remove('hidden');
+    $('cook-custom-start').addEventListener('click', function () { cookCustomDish(dish); });
+  }
+
+  function cookCustomDish(dish) {
+    // the dish is already saved on the server; make sure the list the game looks in has it
+    var known = cookState.dishes.some(function (entry) { return String(entry.name) === String(dish.name); });
+    if (!known) cookState.dishes.unshift(dish);
+    startCookGame(dish.name);
+  }
+
+  function renderCookSaved() {
+    var box = $('cook-saved');
+    var saved = cookPantry.saved || [];
+    if (!saved.length) {
+      box.innerHTML = '';
+      return;
+    }
+    box.innerHTML = '<h4>我的自制菜谱</h4>' + saved.map(function (dish) {
+      return '<div class="cook-saved-row"><span><b>' + escapeHtml(dish.name) + '</b><small>' +
+        escapeHtml((dish.ingredients || []).join('、') + (dish.seasonings && dish.seasonings.length
+          ? ' + ' + dish.seasonings.join('、') : '') + ' · ' + (dish.method || '')) + '</small></span>' +
+        '<button type="button" class="mini-btn" data-saved-cook="' + escapeHtml(dish.name) + '">做</button>' +
+        '<button type="button" class="mini-btn" data-saved-delete="' + escapeHtml(dish.name) +
+        '" aria-label="删除' + escapeHtml(dish.name) + '">删</button></div>';
+    }).join('');
+  }
+
+  function cookSavedDish(name) {
+    var dish = cookState.dishes.filter(function (entry) { return String(entry.name) === String(name); })[0];
+    if (!dish) {
+      setCookCustomStatus('这道菜现在做不了：食材或调料不够了', true);
+      return;
+    }
+    startCookGame(dish.name);
+  }
+
+  function deleteSavedCookDish(name) {
+    postJson('/api/cooking/custom_delete', { name: name })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '删除失败');
+        cookState.dishes = cookState.dishes.filter(function (entry) { return String(entry.name) !== String(name); });
+        loadCookPantry();
+        loadCookDishes();
+      })
+      .catch(function (error) {
+        setCookCustomStatus(error.message || '删除失败', true);
+      });
+  }
+
+  function initCookCustom() {
+    document.querySelectorAll('[data-cook-tab]').forEach(function (button) {
+      button.addEventListener('click', function () { setCookTab(button.getAttribute('data-cook-tab')); });
+    });
+    $('cook-custom-pane').addEventListener('click', function (event) {
+      var chip = event.target.closest('.cook-chip');
+      if (chip) {
+        toggleCookPick(chip.getAttribute('data-kind'), chip.getAttribute('data-name'));
+        return;
+      }
+      var cookButton = event.target.closest('[data-saved-cook]');
+      if (cookButton) {
+        cookSavedDish(cookButton.getAttribute('data-saved-cook'));
+        return;
+      }
+      var deleteButton = event.target.closest('[data-saved-delete]');
+      if (deleteButton) deleteSavedCookDish(deleteButton.getAttribute('data-saved-delete'));
+    });
+    $('cook-custom-go').addEventListener('click', generateCookDish);
+  }
   // ---------------------------------------------------------------- 观察窗相机
   var cameraMode = false;
 
@@ -5249,7 +6001,7 @@
     closeItem();
     $('camera-target').textContent = '取景：点击画面选择目标';
     $('camera-overlay').classList.remove('hidden');
-    showToast('点击画面里的月月 / 家具 / 房间来取景');
+    showToast(('点击画面里的' + herName() + ' / 家具 / 房间来取景'));
   }
 
   function exitCameraMode() {
@@ -5265,14 +6017,14 @@
     if (room3d && event.target.closest('.bedroom-3d-viewport') && window.Bedroom3D) {
       var engine = Bedroom3D.instances.get(room3d);
       var picked = engine && engine.pick(event);
-      if (picked === 'character') takeCameraPhoto({ target: 'character' }, '拍一张月月');
+      if (picked === 'character') takeCameraPhoto({ target: 'character' }, ('拍一张' + herName()));
       else if (picked) takeCameraPhoto({ target: 'item', item_id: picked }, '拍一件家具');
       else takeCameraPhoto({ target: 'room' }, '拍下这个房间');
       return;
     }
     var character = event.target.closest('.character-marker');
     if (character) {
-      takeCameraPhoto({ target: 'character' }, '拍一张月月');
+      takeCameraPhoto({ target: 'character' }, ('拍一张' + herName()));
       return;
     }
     var hit = event.target.closest('.furniture-hit');
@@ -5290,7 +6042,7 @@
     if (!cameraMode || !event.target || !event.target.closest) return;
     var label = '当前房间';
     if (event.target.closest('.character-marker')) {
-      label = '月月';
+      label = (herName());
     } else {
       var hit = event.target.closest('.furniture-hit');
       if (hit) {
@@ -5343,7 +6095,13 @@
   function photoTimeText(value) {
     var text = String(value || '');
     if (!text) return '';
-    return text.slice(5, 16).replace('T', ' ');
+    // 存的是 UTC 的 ISO 时间，按浏览器本地时间显示
+    var taken = new Date(text);
+    if (!isFinite(taken.getTime())) return '';
+    return [taken.getMonth() + 1, taken.getDate()]
+      .map(function (n) { return String(n).padStart(2, '0'); }).join('-') + ' ' +
+      [taken.getHours(), taken.getMinutes()]
+        .map(function (n) { return String(n).padStart(2, '0'); }).join(':');
   }
 
   function showPhotoAt(index) {
@@ -5446,7 +6204,7 @@
     $('photo-image').removeAttribute('src');
     renderPhotoGallery();
     $('photo-loading').classList.remove('hidden');
-    $('photo-loading').textContent = '显影中...（大约 20-60 秒）';
+    $('photo-loading').textContent = '显影中...（本机绘图可能要一两分钟）';
     $('photo-caption').textContent = label || '';
     $('photo-image').onerror = function () {
       this.classList.add('hidden');
@@ -5488,10 +6246,10 @@
     }
     var src = image.getAttribute('src');
     var extension = src.indexOf('image/jpeg') >= 0 ? 'jpg' : 'png';
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var link = document.createElement('a');
     link.href = src;
-    link.download = '虚拟人生-拍立得-' + day + '.' + extension;
+    link.download = '模拟人生-拍立得-' + day + '.' + extension;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -5515,6 +6273,7 @@
   var gameState = {
     current: '',
     replyTimer: 0,
+    replyVersion: 0,
     battle: { playerHp: GAME_MAX_HP, aiHp: GAME_MAX_HP, round: 1, busy: false, playerCd: 0, aiCd: 0, over: false },
     rps: { player: 0, ai: 0, round: 1, busy: false, over: false },
     mole: { score: 0, aiScore: 0, timeLeft: 8, tickTimer: 0, spawnTimer: 0, endTimer: 0, active: false, over: false },
@@ -5603,8 +6362,8 @@
     $('game-select-step').classList.remove('hidden');
     $('game-head-title').textContent = boardMode ? '桌游' : '游戏机';
     $('game-sub').textContent = boardMode
-      ? '选一个桌游，和月月下一局'
-      : '选一个小游戏，和月月打';
+      ? ('选一个桌游，和' + herName() + '下一局')
+      : ('选一个小游戏，和' + herName() + '打');
     document.querySelectorAll('#game-select-step .game-pick').forEach(function (button) {
       button.classList.toggle('hidden', boardMode && button.getAttribute('data-board') !== '1');
     });
@@ -5643,7 +6402,7 @@
     if (game === 'battle') {
       $('game-battle-step').classList.remove('hidden');
       $('game-title').textContent = '街机对战';
-      $('game-sub').textContent = '你 VS 月月';
+      $('game-sub').textContent = ('你 VS ' + herName());
       startBattle();
     } else if (game === 'rps') {
       $('game-rps-step').classList.remove('hidden');
@@ -5658,7 +6417,7 @@
     } else if (game === 'memory') {
       $('game-memory-step').classList.remove('hidden');
       $('game-title').textContent = '翻牌记忆';
-      $('game-sub').textContent = '和月月比步数';
+      $('game-sub').textContent = ('和' + herName() + '比步数');
       startMemory();
     } else if (game === 'guess') {
       $('game-guess-step').classList.remove('hidden');
@@ -5688,7 +6447,7 @@
     } else {
       $('game-ttt-step').classList.remove('hidden');
       $('game-title').textContent = '井字棋';
-      $('game-sub').textContent = '你执 X，月月执 O';
+      $('game-sub').textContent = ('你执 X，' + herName() + '执 O');
       startTtt();
     }
   }
@@ -5713,8 +6472,8 @@
     $('game-ai-reply').classList.add('hidden');
     $('game-ai-reply').textContent = '';
     $('game-sub').textContent = isBoardGame(state.selectedItem)
-      ? '选一个桌游，和月月下一局'
-      : '选一个小游戏，和月月打';
+      ? ('选一个桌游，和' + herName() + '下一局')
+      : ('选一个小游戏，和' + herName() + '打');
   }
 
   function gameResultNode() {
@@ -5749,6 +6508,7 @@
   }
 
   function clearGameReply() {
+    gameState.replyVersion++;
     if (gameState.replyTimer) {
       clearTimeout(gameState.replyTimer);
       gameState.replyTimer = 0;
@@ -5757,6 +6517,7 @@
 
   function sendGameChat(text, gameMeta, summary) {
     clearGameReply();
+    var version = gameState.replyVersion;
     showGameReply('她放下手柄，正在回你……');
     var gameItem = gameState.launchItem || 'game_console';
     var gameAction = gameState.launchAction || '打游戏';
@@ -5785,30 +6546,34 @@
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (version !== gameState.replyVersion) return;
         if (!data.ok) throw new Error(data.error || '呼叫失败');
-        pollGameReply(data.id, Date.now());
+        pollGameReply(data.id, Date.now(), version);
       })
       .catch(function (error) {
+        if (version !== gameState.replyVersion) return;
         showGameReply('她没应声：' + error.message);
       });
   }
 
-  function pollGameReply(id, startedAt) {
+  function pollGameReply(id, startedAt, version) {
     gameState.replyTimer = window.setTimeout(function () {
+      if (version !== gameState.replyVersion) return;
       fetch('/api/interact?id=' + encodeURIComponent(id), { cache: 'no-store' })
         .then(function (response) { return response.json(); })
         .then(function (data) {
+          if (version !== gameState.replyVersion) return;
           if (!data.ok) throw new Error(data.error || '读取失败');
           if (data.pending) {
             if (Date.now() - startedAt > 45000) throw new Error('她好像没听见');
-            pollGameReply(id, startedAt);
+            pollGameReply(id, startedAt, version);
             return;
           }
-          var reply = data.response || {};
-          showGameReply(reply.speech || reply.reply || reply.text || '她哼了一声。');
+          showGameReply(interactionReplyText(data.response));
           clearGameReply();
         })
         .catch(function (error) {
+          if (version !== gameState.replyVersion) return;
           showGameReply('她没应声：' + error.message);
           clearGameReply();
         });
@@ -5888,7 +6653,7 @@
     battle.busy = true;
     setBattleButtons(false);
     appendBattleLog('你：' + GAME_MOVE_LABELS[move] + '！');
-    appendBattleLog('月月正在选招式……');
+    appendBattleLog((herName() + '正在选招式……'));
     var aiMove = pickBattleAiMove();
     window.setTimeout(function () {
       resolveBattleTurn(move, aiMove);
@@ -5911,12 +6676,12 @@
     }
     battle.aiHp = Math.max(0, battle.aiHp - playerDamage);
     battle.playerHp = Math.max(0, battle.playerHp - aiDamage);
-    var lines = ['月月：' + GAME_MOVE_LABELS[aiMove] + '！'];
-    if (playerDamage > 0) lines.push('你对月月造成 ' + playerDamage + ' 点伤害。');
+    var lines = [(herName() + '：') + GAME_MOVE_LABELS[aiMove] + '！'];
+    if (playerDamage > 0) lines.push(('你对' + herName() + '造成 ') + playerDamage + ' 点伤害。');
     else if (playerMove === 'defend') lines.push('你摆出防御姿态。');
-    if (aiDamage > 0) lines.push('月月对你造成 ' + aiDamage + ' 点伤害。');
-    else if (aiMove === 'defend') lines.push('月月选择了防御。');
-    if (aiMove !== 'defend' && Math.random() < 0.55) lines.push('月月：' + battleTaunt(aiMove));
+    if (aiDamage > 0) lines.push((herName() + '对你造成 ') + aiDamage + ' 点伤害。');
+    else if (aiMove === 'defend') lines.push((herName() + '选择了防御。'));
+    if (aiMove !== 'defend' && Math.random() < 0.55) lines.push((herName() + '：') + battleTaunt(aiMove));
     if (battle.playerCd > 0) battle.playerCd -= 1;
     if (battle.aiCd > 0) battle.aiCd -= 1;
     appendBattleLog(lines.join('\n'));
@@ -5945,10 +6710,10 @@
     var summary;
     var chat;
     if (result === 'win') {
-      summary = '你赢了！月月还剩 ' + battle.aiHp + ' 点血。';
+      summary = ('你赢了！' + herName() + '还剩 ') + battle.aiHp + ' 点血。';
       chat = '刚刚跟你打街机，我赢了，你只剩 ' + battle.aiHp + ' 血，服不服？';
     } else if (result === 'lose') {
-      summary = '月月赢了。你还剩 ' + battle.playerHp + ' 点血。';
+      summary = (herName() + '赢了。你还剩 ') + battle.playerHp + ' 点血。';
       chat = '刚刚跟你打街机我输了，我还剩 ' + battle.playerHp + ' 血，下次再来。';
     } else {
       summary = '平局，谁也没服谁。';
@@ -6012,15 +6777,15 @@
       $('game-rps-ai').textContent = String(rps.ai);
     }
     $('game-rps-round').textContent = '第 ' + rps.round + ' 局';
-    var line = '你出' + playerLabel + '，月月出' + aiLabel + '。' +
-      (result === 'draw' ? '平局。' : result === 'player' ? '你赢一局。' : '月月赢一局。');
+    var line = '你出' + playerLabel + ('，' + herName() + '出') + aiLabel + '。' +
+      (result === 'draw' ? '平局。' : result === 'player' ? '你赢一局。' : (herName() + '赢一局。'));
 
     if (rps.player >= 2 || rps.ai >= 2) {
       rps.over = true;
       rps.busy = false;
       var win = rps.player >= 2;
       var summary = win ? '你赢了！最终比分 ' + rps.player + ' : ' + rps.ai + '。'
-        : '月月赢了，最终比分 ' + rps.player + ' : ' + rps.ai + '。';
+        : (herName() + '赢了，最终比分 ') + rps.player + ' : ' + rps.ai + '。';
       var chat = win ? '刚刚跟你猜拳我赢了，最终 ' + rps.player + ' : ' + rps.ai + '，服不服？'
         : '刚刚跟你猜拳我输了，最终 ' + rps.ai + ' : ' + rps.player + '，再来一局？';
       $('game-rps-log').textContent = line + '\n' + summary;
@@ -6050,7 +6815,7 @@
     $('game-mole-player').textContent = '0';
     $('game-mole-ai').textContent = String(mole.aiScore);
     $('game-mole-time').textContent = '8.0s';
-    $('game-mole-status').textContent = '准备打地鼠，月月已经准备好了。';
+    $('game-mole-status').textContent = ('准备打地鼠，' + herName() + '已经准备好了。');
     $('game-mole-start').classList.remove('hidden');
     $('game-mole-start').disabled = false;
     renderMoleGrid();
@@ -6133,9 +6898,9 @@
     mole.over = true;
     var win = mole.score > mole.aiScore;
     var draw = mole.score === mole.aiScore;
-    var summary = win ? '你赢了！你打了 ' + mole.score + ' 只，月月打了 ' + mole.aiScore + ' 只。'
+    var summary = win ? '你赢了！你打了 ' + mole.score + (' 只，' + herName() + '打了 ') + mole.aiScore + ' 只。'
       : draw ? '平局，你们都打了 ' + mole.score + ' 只。'
-        : '月月赢了。你打了 ' + mole.score + ' 只，月月打了 ' + mole.aiScore + ' 只。';
+        : (herName() + '赢了。你打了 ') + mole.score + (' 只，' + herName() + '打了 ') + mole.aiScore + ' 只。';
     var chat = win ? '刚刚跟你打地鼠我赢了，我打了 ' + mole.score + ' 只，你才 ' + mole.aiScore + ' 只。'
       : draw ? '刚刚跟你打地鼠打成平手，都打了 ' + mole.score + ' 只，再来？'
         : '刚刚跟你打地鼠我输了，你打了 ' + mole.aiScore + ' 只，我只有 ' + mole.score + ' 只。';
@@ -6164,7 +6929,7 @@
     ttt.busy = false;
     ttt.over = false;
     renderTtt();
-    $('game-ttt-status').textContent = '你执 X，月月执 O，你先手。';
+    $('game-ttt-status').textContent = ('你执 X，' + herName() + '执 O，你先手。');
     setTttButtons(true);
   }
 
@@ -6222,7 +6987,7 @@
       return;
     }
     ttt.busy = true;
-    $('game-ttt-status').textContent = '月月正在想……';
+    $('game-ttt-status').textContent = (herName() + '正在想……');
     ttt.timer = window.setTimeout(function () {
       tttAiMove();
     }, 380);
@@ -6285,7 +7050,7 @@
       summary = '你赢了！你连成一线了。';
       chat = '刚刚跟你下井字棋我赢了，我连成一线了，再来一局？';
     } else if (result === 'lose') {
-      summary = '月月赢了，她连成一线了。';
+      summary = (herName() + '赢了，她连成一线了。');
       chat = '刚刚跟你下井字棋我输了，你连成一线了，再来一局？';
     } else {
       summary = '平局，棋盘满了，谁也没连成线。';
@@ -6323,7 +7088,7 @@
     memory.over = false;
     $('game-memory-moves').textContent = '0';
     $('game-memory-ai').textContent = String(memory.aiMoves);
-    $('game-memory-status').textContent = '点开两张牌，找出相同图案。月月说 ' + memory.aiMoves + ' 步内能完成。';
+    $('game-memory-status').textContent = ('点开两张牌，找出相同图案。' + herName() + '说 ') + memory.aiMoves + ' 步内能完成。';
     renderMemoryGrid();
   }
 
@@ -6388,8 +7153,8 @@
     memory.busy = false;
     var win = memory.moves <= memory.aiMoves;
     var summary = win
-      ? '你赢了！你用了 ' + memory.moves + ' 步，月月目标 ' + memory.aiMoves + ' 步。'
-      : '月月赢了。你用了 ' + memory.moves + ' 步，超过她的 ' + memory.aiMoves + ' 步。';
+      ? '你赢了！你用了 ' + memory.moves + (' 步，' + herName() + '目标 ') + memory.aiMoves + ' 步。'
+      : (herName() + '赢了。你用了 ') + memory.moves + ' 步，超过她的 ' + memory.aiMoves + ' 步。';
     var chat = win
       ? '刚刚跟你玩翻牌记忆我赢了，我 ' + memory.moves + ' 步就翻完了，还挺快。'
       : '刚刚跟你玩翻牌记忆我输了，我用了 ' + memory.moves + ' 步，你给的目标是 ' + memory.aiMoves + ' 步。';
@@ -6411,7 +7176,7 @@
     $('game-guess-submit').disabled = false;
     $('game-guess-input').value = '';
     $('game-guess-range').textContent = '范围 1 – 100';
-    $('game-guess-status').textContent = '月月想好数字了，你猜。还剩 7 次机会。';
+    $('game-guess-status').textContent = (herName() + '想好数字了，你猜。还剩 7 次机会。');
     window.setTimeout(function () {
       var input = $('game-guess-input');
       if (input) input.focus();
@@ -6455,7 +7220,7 @@
       summary = '猜中了！答案是 ' + guess.target + '，你用了 ' + guess.attempts + ' 次。';
       chat = '刚刚跟你玩猜数字，你选的 ' + guess.target + ' 被我 ' + guess.attempts + ' 次就猜中了，运气不错。';
     } else {
-      summary = '没猜中。月月选的数字是 ' + guess.target + '，7 次机会用完了。';
+      summary = ('没猜中。' + herName() + '选的数字是 ') + guess.target + '，7 次机会用完了。';
       chat = '刚刚跟你玩猜数字我输了，你选的 ' + guess.target + ' 我 7 次都没猜到，下次再练练。';
     }
     $('game-guess-status').textContent = summary;
@@ -6495,10 +7260,10 @@
     var line;
     if (playerRoll > aiRoll) {
       dice.player += 1;
-      line = '你掷出 ' + playerRoll + '，月月掷出 ' + aiRoll + '，你赢一局。';
+      line = '你掷出 ' + playerRoll + ('，' + herName() + '掷出 ') + aiRoll + '，你赢一局。';
     } else if (playerRoll < aiRoll) {
       dice.ai += 1;
-      line = '你掷出 ' + playerRoll + '，月月掷出 ' + aiRoll + '，月月赢一局。';
+      line = '你掷出 ' + playerRoll + ('，' + herName() + '掷出 ') + aiRoll + ('，' + herName() + '赢一局。');
     } else {
       line = '都是 ' + playerRoll + ' 点，平局，重掷。';
     }
@@ -6510,7 +7275,7 @@
       var win = dice.player >= 2;
       var summary = win
         ? '你赢了！最终比分 ' + dice.player + ' : ' + dice.ai + '。'
-        : '月月赢了，最终比分 ' + dice.player + ' : ' + dice.ai + '。';
+        : (herName() + '赢了，最终比分 ') + dice.player + ' : ' + dice.ai + '。';
       var chat = win
         ? '刚刚跟你掷骰子我赢了，比分 ' + dice.player + ' : ' + dice.ai + '，运气也是实力。'
         : '刚刚跟你掷骰子我输了，比分 ' + dice.ai + ' : ' + dice.player + '，你运气不错。';
@@ -6541,7 +7306,7 @@
     gomoku.busy = false;
     gomoku.over = false;
     renderGomoku();
-    $('game-gomoku-status').textContent = '你执 X，月月执 O，你先手。';
+    $('game-gomoku-status').textContent = ('你执 X，' + herName() + '执 O，你先手。');
   }
 
   function renderGomoku() {
@@ -6604,7 +7369,7 @@
       return;
     }
     gomoku.busy = true;
-    $('game-gomoku-status').textContent = '月月正在落子……';
+    $('game-gomoku-status').textContent = (herName() + '正在落子……');
     gomoku.timer = window.setTimeout(gomokuAiMove, 380);
   }
 
@@ -6737,7 +7502,7 @@
       summary = '你赢了！你先连成了五子。';
       chat = '刚刚跟你下五子棋我赢了，我先连成五子，服不服？';
     } else if (result === 'lose') {
-      summary = '月月赢了，她先连成了五子。';
+      summary = (herName() + '赢了，她先连成了五子。');
       chat = '刚刚跟你下五子棋我输了，你先连成五子，再来一局？';
     } else {
       summary = '平局，棋盘满了也没人连成五子。';
@@ -6759,7 +7524,7 @@
     game.busy = false;
     game.over = false;
     stopConnect4Timer();
-    renderConnect4('你执红，月月执黄，点一列落子。');
+    renderConnect4(('你执红，' + herName() + '执黄，点一列落子。'));
   }
 
   function renderConnect4(message) {
@@ -6889,7 +7654,7 @@
       return;
     }
     game.busy = true;
-    renderConnect4('月月在盯着棋盘想……');
+    renderConnect4((herName() + '在盯着棋盘想……'));
     stopConnect4Timer();
     game.timer = window.setTimeout(connect4AiMove, 420);
   }
@@ -6905,7 +7670,7 @@
       summary = '你赢了！先连成了四个。';
       chat = '刚刚四子棋我赢了，先连成四子，服不服？';
     } else if (result === 'lose') {
-      summary = '月月赢了，她先连成了四个。';
+      summary = (herName() + '赢了，她先连成了四个。');
       chat = '刚刚四子棋我输了，你先连成四子，再来一局？';
     } else {
       summary = '平局，棋盘满了也没人连成四个。';
@@ -7015,7 +7780,7 @@
       if (!Object.keys(reversiMoves(1)).length) finishReversi();
       else {
         game.busy = false;
-        renderReversi('月月没有位置可下，轮到你了。');
+        renderReversi((herName() + '没有位置可下，轮到你了。'));
       }
       return;
     }
@@ -7036,7 +7801,7 @@
     reversiApply(Number(best), 2);
     game.busy = false;
     var playerMoves = reversiMoves(1);
-    renderReversi(Object.keys(playerMoves).length ? '轮到你落子。' : '你没有位置可下，月月继续。');
+    renderReversi(Object.keys(playerMoves).length ? '轮到你落子。' : ('你没有位置可下，' + herName() + '继续。'));
     if (!Object.keys(reversiMoves(1)).length && !Object.keys(moves).length) {
       finishReversi();
     } else if (!Object.keys(playerMoves).length) {
@@ -7051,12 +7816,12 @@
     if (game.busy || game.over) return;
     if (!reversiApply(index, 1)) return;
     game.busy = true;
-    renderReversi('月月在翻棋……');
+    renderReversi((herName() + '在翻棋……'));
     if (!Object.keys(reversiMoves(2)).length) {
       if (!Object.keys(reversiMoves(1)).length) finishReversi();
       else {
         game.busy = false;
-        renderReversi('月月没有位置可下，轮到你了。');
+        renderReversi((herName() + '没有位置可下，轮到你了。'));
       }
       return;
     }
@@ -7079,7 +7844,7 @@
     var summary = result === 'win'
       ? '你赢了！黑棋 ' + player + ' 比 ' + ai + '。'
       : result === 'lose'
-        ? '月月赢了，白棋 ' + ai + ' 比 ' + player + '。'
+        ? (herName() + '赢了，白棋 ') + ai + ' 比 ' + player + '。'
         : '平局，黑白棋 ' + player + ' 比 ' + ai + '。';
     renderReversi(summary);
     showGameResult(summary, summary + ' 再来一局？', {
@@ -7459,7 +8224,7 @@
         if (!data.ok) throw new Error(data.error || '用不了');
         var effectText = formatItemEffects(data.effects);
         var verb = itemUseVerb(data.category);
-        showToast('月月' + verb + name + (effectText ? ' · ' + effectText : ''));
+        showToast((herName()) + verb + name + (effectText ? ' · ' + effectText : ''));
         showItemEffectBurst(
           name,
           data.effects || {},
@@ -8085,6 +8850,8 @@
     if (!state.bookId) return;
     var target = Number(state.bookChapter) + delta;
     if (target < 1 || target > Number(state.bookChapters)) return;
+    // 只在顺着读到下一章时记一章「读完」；打开、翻目录、跳书签/笔记都不改她的阅读进度
+    if (delta > 0) recordBookProgress(state.bookId, state.bookChapter);
     openBook(state.bookId, target, null);
   }
 
@@ -8294,7 +9061,6 @@
         updateBookNoteStatus(state.bookNoteTotal);
         renderBookNotes();
         renderBookBookmarks();
-        recordBookProgress(state.bookId, state.bookChapter);
         $('book-modal').classList.remove('hidden');
         if (state.bookRestoreScroll != null) {
           var restoreData = bookmarkSnapshot(state.bookRestoreScroll);
@@ -8424,7 +9190,7 @@
             : '') +
           '</div>';
         html += '<div class="wallet-give">' +
-          '<label>直接给月月钱</label>' +
+          ('<label>直接给' + herName() + '钱</label>') +
           '<div class="wallet-give-row">' +
           '<input id="wallet-give-amount" type="number" min="1" max="100000" ' +
           'step="1" placeholder="金额">' +
@@ -8443,7 +9209,8 @@
           }).length
         };
         html += '<div class="wallet-tools">' +
-          '<input id="wallet-search" type="search" placeholder="搜索流水...">' +
+          '<input id="wallet-search" type="search" placeholder="搜索流水..." value="' +
+          escapeHtml(state.walletQuery || '') + '">' +
           '<div class="wallet-filters">' + [
             ['all', '全部'], ['income', '收入'], ['expense', '支出']
           ].map(function (item) {
@@ -8579,7 +9346,7 @@
         csvCell(tx.reason || '')
       ].join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var filtered = Boolean(query) || (state.walletFilter || 'all') !== 'all';
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
@@ -8660,7 +9427,7 @@
     var button = $('wallet-give');
     var amount = input ? Number(input.value) : 0;
     if (!amount || amount <= 0) {
-      showToast('先填写要给月月的金额');
+      showToast(('先填写要给' + herName() + '的金额'));
       if (input) input.focus();
       return;
     }
@@ -8683,7 +9450,7 @@
       .then(function (response) { return response.json(); })
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '给钱失败');
-        showToast('已给月月 ' + data.amount + ' 元');
+        showToast(('已给' + herName() + ' ') + data.amount + ' 元');
         renderWallet();
         fetchState();
       })
@@ -8719,8 +9486,36 @@
     return 'white';
   }
 
+  // 车辆弹窗优先用每次轮询都会刷新的 state.data.garage，车库面板缓存只作后备
   function vehicleGarageData() {
-    return state.garageData || (state.data && state.data.garage) || {};
+    return (state.data && state.data.garage) || state.garageData || {};
+  }
+
+  // 车库/车辆操作返回的新快照同时写进两处，避免另一个面板继续显示旧油量和旧状态
+  function rememberGarage(garage) {
+    if (!garage) return;
+    state.garageData = garage;
+    if (state.data) state.data.garage = garage;
+  }
+
+  var vehicleBusy = false;
+
+  function beginVehicleRequest() {
+    if (vehicleBusy) return false;
+    vehicleBusy = true;
+    var body = $('vehicle-body');
+    if (body) {
+      body.querySelectorAll('button').forEach(function (button) {
+        button.disabled = true;
+      });
+    }
+    return true;
+  }
+
+  function failVehicleRequest(error, fallback) {
+    vehicleBusy = false;
+    showToast(error && error.message ? error.message : fallback);
+    renderVehicle();
   }
 
   function openVehicle(key) {
@@ -8782,7 +9577,7 @@
     if (isOut) {
       var percent = trip && trip.started_at ? garageTripPercent(trip) : 0;
       html += '<div class="garage-trip"><h4>正在路上</h4><p><b>' +
-        escapeHtml(trip.driver === 'master' ? '主人开车' : '月月载你') + '</b> · ' +
+        escapeHtml(trip.driver === 'master' ? '主人开车' : (herName() + '载你')) + '</b> · ' +
         escapeHtml(trip.destination || '') + '</p><small>出发 ' +
         escapeHtml(garageTime(trip.started_at)) + ' · 预计 ' +
         escapeHtml(garageTime(trip.eta)) + ' 回来 · ' +
@@ -8811,7 +9606,8 @@
   }
 
   function vehicleRefresh(result, message) {
-    if (result && result.garage) state.garageData = result.garage;
+    vehicleBusy = false;
+    if (result && result.garage) rememberGarage(result.garage);
     if (message) showToast(message);
     renderVehicle();
     fetchState();
@@ -8826,6 +9622,7 @@
       showToast('先选一个目的地');
       return;
     }
+    if (!beginVehicleRequest()) return;
     fetch('/api/garage/drive', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -8842,13 +9639,14 @@
         vehicleRefresh(data, info.name + '出发去' + destination);
       })
       .catch(function (error) {
-        showToast(error && error.message ? error.message : '开不出去');
+        failVehicleRequest(error, '开不出去');
       });
   }
 
   function vehicleReturn() {
     var key = vehicleKeyFromCar(state.vehicleKey || 'white');
     var info = VEHICLE_CARS[key];
+    if (!beginVehicleRequest()) return;
     fetch('/api/garage/return', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -8860,13 +9658,14 @@
         vehicleRefresh(data, info.name + '已回库');
       })
       .catch(function (error) {
-        showToast(error && error.message ? error.message : '车还没回来');
+        failVehicleRequest(error, '车还没回来');
       });
   }
 
   function vehicleRefuel() {
     var key = vehicleKeyFromCar(state.vehicleKey || 'white');
     var info = VEHICLE_CARS[key];
+    if (!beginVehicleRequest()) return;
     fetch('/api/garage/refuel', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -8878,7 +9677,7 @@
         vehicleRefresh(data, info.name + '已加满油');
       })
       .catch(function (error) {
-        showToast(error && error.message ? error.message : '加不了油');
+        failVehicleRequest(error, '加不了油');
       });
   }
 
@@ -8911,7 +9710,7 @@
       .then(function (response) { return response.json(); })
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '车库打不开');
-        state.garageData = data.garage || {};
+        rememberGarage(data.garage || {});
         renderGarage(data.garage || {});
       })
       .catch(function (error) {
@@ -8949,7 +9748,7 @@
         csvCell(String(item.started_at || '').replace('T', ' ').slice(0, 16))
       ].join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
@@ -8977,7 +9776,7 @@
   function garage3dMarkup(isOut, vehicle, fuel) {
     var art = document.querySelector('#garage-room .garage-room-art');
     var fallback = art ? '<div class="garage-3d-fallback">' + art.outerHTML.replace(/ id="[^"]*"/g, '') + '</div>' : '';
-    if (!use3D() || !window.Room3D || !Room3D.destinationMarkup || !Room3D.supportsDestination('garage', 'indoor')) return fallback;
+    if (!use3DWorld() || !window.Room3D || !Room3D.destinationMarkup || !Room3D.supportsDestination('garage', 'indoor')) return fallback;
     var status = isOut ? '车不在' : ((vehicle.name || '白色小车') + ' · 油量 ' + fuel + '%');
     var labelHtml = '<div class="scene-label">1F · 车库<small>' + escapeHtml(status) + '</small></div>';
     var mode = (isOut ? 'out' : 'parked') + (vehicle.plate ? '|' + String(vehicle.plate).replace(/\|/g, '') : '');
@@ -9011,7 +9810,7 @@
       refuelButton + '</div></div>' +
       '<div class="garage-destination-preview" id="garage-destination-preview"></div>';
     if (isOut && trip) {
-      var driver = trip.driver === 'master' ? '主人开车' : '月月载你';
+      var driver = trip.driver === 'master' ? '主人开车' : (herName() + '载你');
       var tripPercent = garageTripPercent(trip);
       html += '<div class="garage-trip"><h4>正在路上</h4>' +
         '<p><b>' + escapeHtml(driver) + '</b> · ' +
@@ -9166,6 +9965,7 @@
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '加不了油');
         showToast('车已加满油');
+        rememberGarage(data.garage || {});
         renderGarage(data.garage || {});
         fetchState();
       })
@@ -9187,15 +9987,17 @@
     $('system-modal').classList.add('hidden');
   }
 
-  function backupAllData() {
+  // safe = true：脱敏导出，隐藏聊天会话标识并去掉只属于本机的文件，适合附在 issue 里
+  function backupAllData(safe) {
+    safe = safe === true;
     var persona = (state.data && state.data.persona) || '';
-    fetch('/api/backup?persona=' + encodeURIComponent(persona), {
+    fetch('/api/backup?persona=' + encodeURIComponent(persona) + (safe ? '&safe=1' : ''), {
       cache: 'no-store'
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '备份失败');
-        var day = new Date().toISOString().slice(0, 10);
+        var day = dateKeyFromDate(new Date());
         var payload = JSON.stringify({
           exported_at: data.exported_at || new Date().toISOString(),
           files: data.files || {}
@@ -9206,12 +10008,12 @@
         var url = URL.createObjectURL(blob);
         var link = document.createElement('a');
         link.href = url;
-        link.download = '虚拟人生-数据备份-' + day + '.json';
+        link.download = '模拟人生-数据备份-' + (safe ? '脱敏-' : '') + day + '.json';
         document.body.appendChild(link);
         link.click();
         link.remove();
         window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-        showToast('数据备份已下载');
+        showToast(safe ? '脱敏备份已下载（不含会话标识）' : '数据备份已下载');
       })
       .catch(function (error) {
         showToast(error && error.message ? error.message : '备份失败');
@@ -9275,7 +10077,7 @@
       return;
     }
     var keys = [
-      'vl-anim', 'vl-render', 'vl-book-font', 'vl-book-theme', 'vl-shop-favorites',
+      'vl-anim', 'vl-render', 'vl-book-font', 'vl-book-theme', 'vl-shop-only-favorites',
       'vl-shelf-sort', 'vl-shop-sort', 'vl-weekly-days',
       'vl-weekly-metric', 'vl-weekly-theme', 'vl-trips-filter',
       'vl-status-trend-metric', 'vl-status-trend-range',
@@ -9297,7 +10099,7 @@
       showToast('还没有可导出的诊断');
       return;
     }
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var payload = JSON.stringify({
       exported_at: new Date().toISOString(),
       diagnostics: state.systemData
@@ -9306,12 +10108,132 @@
     var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
-    link.download = '虚拟人生-系统诊断-' + day + '.json';
+    link.download = '模拟人生-系统诊断-' + day + '.json';
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     showToast('系统诊断已导出');
+  }
+
+  function percent(value) {
+    return value == null ? '—' : Math.round(Number(value) * 100) + '%';
+  }
+
+  // Last 30 days of schedule generation: success rate, retries and why answers were sent back.
+  function generationSection(stats) {
+    if (!stats) return '';
+    var html = '<div class="system-counts"><h4>日程生成（近 ' + escapeHtml(String(stats.days || 30)) + ' 天）</h4>';
+    if (!stats.runs) {
+      return html + '<p class="inventory-empty">还没有生成记录</p></div>';
+    }
+    html += '<div class="system-count-grid">' + [
+      ['生成次数', stats.runs],
+      ['成功率', percent(stats.success_rate)],
+      ['一次通过', percent(stats.first_try_rate)],
+      ['平均尝试', stats.average_attempts],
+      ['平均用时', stats.average_seconds == null ? '—' : stats.average_seconds + ' 秒']
+    ].map(function (item) {
+      return '<div><small>' + escapeHtml(item[0]) + '</small><b>' +
+        escapeHtml(String(item[1] == null ? '—' : item[1])) + '</b></div>';
+    }).join('') + '</div>';
+    if ((stats.reasons || []).length) {
+      html += '<div class="system-check warn"><span>↩️</span><b>被退回的原因</b><small>' +
+        escapeHtml(stats.reasons.map(function (reason) {
+          return reason.label + ' ' + reason.count + ' 次';
+        }).join('、')) + '</small></div>';
+    }
+    (stats.recent_failures || []).forEach(function (failure) {
+      html += '<div class="system-check warn"><span>⚠️</span><b>' + escapeHtml(failure.date + ' ' + failure.mode + ' 失败') +
+        '</b><small>' + escapeHtml(failure.error || '') + '</small></div>';
+    });
+    return html + '</div>';
+  }
+
+  // Settings that would otherwise fail quietly (missing model, unreadable special days, cap reached …).
+  function settingChecksSection(items) {
+    if (!items || !items.length) return '';
+    return '<div class="system-counts"><h4>设置提醒</h4>' + items.map(function (item) {
+      var warn = item.level === 'warn';
+      return '<div class="system-check ' + (warn ? 'warn' : 'ok') + '"><span>' + (warn ? '⚠️' : 'ℹ️') +
+        '</span><b>' + escapeHtml(item.text) + '</b></div>';
+    }).join('') + '</div>';
+  }
+
+  // Model calls of the last 7 days, by purpose; with the daily cap when one is set.
+  function usageSection(usage) {
+    if (!usage) return '';
+    var html = '<div class="system-counts"><h4>模型调用（近 ' + escapeHtml(String(usage.days || 7)) + ' 天）</h4>';
+    if (!usage.calls) return html + '<p class="inventory-empty">还没有调用记录</p></div>';
+    var limit = Number(usage.limit || 0);
+    html += '<div class="system-count-grid">' + [
+      ['总调用', usage.calls],
+      ['今天', limit ? usage.today + ' / ' + limit : usage.today],
+      ['日均', Math.round(usage.calls / Math.max(1, (usage.by_day || []).length))]
+    ].map(function (item) {
+      return '<div><small>' + escapeHtml(item[0]) + '</small><b>' + escapeHtml(String(item[1])) + '</b></div>';
+    }).join('') + '</div>';
+    (usage.purposes || []).forEach(function (item) {
+      var tokens = Number(item.tokens_in || 0) + Number(item.tokens_out || 0);
+      var size = tokens ? tokens.toLocaleString() + ' tokens' : Math.round((Number(item.prompt_chars || 0) + Number(item.output_chars || 0)) / 1000) + 'k 字';
+      html += '<div class="system-check ' + (item.failures ? 'warn' : 'ok') + '"><span>' + (item.failures ? '⚠️' : '🤖') +
+        '</span><b>' + escapeHtml(item.purpose) + '</b><small>' +
+        escapeHtml(item.calls + ' 次 · ' + size + (item.failures ? ' · 失败 ' + item.failures + ' 次' : '')) + '</small></div>';
+    });
+    return html + '</div>';
+  }
+
+  function backupSize(bytes) {
+    var value = Number(bytes || 0);
+    return value >= 1048576 ? (value / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(value / 1024)) + ' KB';
+  }
+
+  // Daily snapshots kept by the plugin (newest first), each restorable with one click.
+  function loadAutoBackups() {
+    var box = $('system-auto-backups');
+    if (!box) return;
+    fetch('/api/backup/auto', { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '读取失败');
+        var list = data.snapshots || [];
+        var html = '<h4>自动备份（每天一份，保留 ' + escapeHtml(String(data.keep || 7)) + ' 天）</h4>';
+        if (!list.length) {
+          box.innerHTML = html + '<p class="inventory-empty">还没有自动备份，明天生成日程前会备份一次</p>';
+          return;
+        }
+        box.innerHTML = html + list.map(function (item) {
+          var label = item.kind === 'before_restore' ? item.date + ' 恢复前' : item.date;
+          var time = String(item.taken_at || '').slice(11, 16);
+          return '<div class="system-check ok backup-row"><span>' + (item.kind === 'before_restore' ? '↩️' : '🗂️') +
+            '</span><b>' + escapeHtml(label) + '</b><small>' +
+            escapeHtml((time ? time + ' · ' : '') + item.files + ' 个文件 · ' + backupSize(item.size)) +
+            '</small><button type="button" class="mini-btn" data-auto-backup="' + escapeHtml(item.name) +
+            '" data-auto-backup-label="' + escapeHtml(label) + '">恢复</button></div>';
+        }).join('');
+      })
+      .catch(function (error) {
+        box.innerHTML = '<h4>自动备份</h4><p class="inventory-empty">' +
+          escapeHtml(error && error.message ? error.message : '读取失败') + '</p>';
+      });
+  }
+
+  function restoreAutoBackup(name, label) {
+    if (!window.confirm('把数据恢复到「' + label + '」吗？\n\n现在的数据会先另存一份「恢复前」备份，恢复错了可以再换回来。')) return;
+    fetch('/api/backup/auto/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name })
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '恢复失败');
+        showToast('已恢复 ' + Number(data.restored || 0) + ' 个数据文件');
+        window.setTimeout(function () { window.location.reload(); }, 900);
+      })
+      .catch(function (error) {
+        showToast(error && error.message ? error.message : '恢复失败');
+      });
   }
 
   function renderSystem() {
@@ -9363,6 +10285,15 @@
             escapeHtml(check.detail || '') + '</small></div>';
         });
         html += '</div>';
+        html += settingChecksSection(d.setting_checks);
+        html += generationSection(d.generation);
+        html += usageSection(d.model_usage);
+        html += '<div class="system-counts system-extras"><h4>显示与其他</h4><div class="system-extra-buttons">' +
+          '<button type="button" class="mini-btn" data-system-click="render-toggle">' + escapeHtml($('render-toggle').textContent) + '</button>' +
+          '<button type="button" class="mini-btn" data-system-click="anim-toggle">' + escapeHtml($('anim-toggle').textContent) + '</button>' +
+          '<button type="button" class="mini-btn" data-system-click="setup-toggle">🧭 使用向导</button>' +
+          '<button type="button" class="mini-btn" data-system-click="integrations-open">🔗 插件联动</button></div></div>';
+        html += '<div class="system-counts" id="system-auto-backups"><h4>自动备份</h4><p class="inventory-empty">正在读取...</p></div>';
         html += '<div class="system-counts"><h4>系统内容</h4><div class="system-count-grid">' + [
           ['书籍', counts.books],
           ['样例章节', counts.sample_chapters],
@@ -9386,6 +10317,7 @@
           escapeHtml(vehicle.status === 'out' ? '出车中' : '已停好') +
           '</b></div></div>';
         body.innerHTML = html;
+        loadAutoBackups();
         var stamp = new Date();
         $('system-sub').textContent = '检查于 ' + [
           stamp.getHours(), stamp.getMinutes(), stamp.getSeconds()
@@ -9424,8 +10356,9 @@
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '车开不出去');
         showToast(driver === 'master'
-          ? '你带月月去' + destination + '了'
-          : '月月载你去' + destination + '了');
+          ? ('你带' + herName() + '去') + destination + '了'
+          : (herName() + '载你去') + destination + '了');
+        rememberGarage(data.garage || {});
         renderGarage(data.garage || {});
         fetchState();
       })
@@ -9446,6 +10379,7 @@
         if (!data.ok) throw new Error(data.error || '还回不来');
         showToast('车已经停回车库');
         state.lastGarageStatus = 'parked';
+        rememberGarage(data.garage || {});
         renderGarage(data.garage || {});
         fetchState();
       })
@@ -9454,6 +10388,578 @@
       });
   }
 
+  // ---- First-use wizard: intensity preset, subscribed chats, a test message ----
+
+  function openSetup() {
+    $('setup-modal').classList.remove('hidden');
+    renderSetup();
+  }
+
+  function closeSetup() {
+    $('setup-modal').classList.add('hidden');
+  }
+
+  function postJson(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {})
+    }).then(function (response) { return response.json(); });
+  }
+
+  function renderSetup() {
+    var body = $('setup-body');
+    body.innerHTML = '<p class="inventory-empty">正在读取设置...</p>';
+    fetch('/api/setup', { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '读取失败');
+        var html = '<section class="setup-step"><h4>1. 她该多“黏”你？</h4><div class="setup-presets">';
+        (data.presets || []).forEach(function (preset) {
+          var active = preset.name === data.preset;
+          html += '<button type="button" class="setup-preset' + (active ? ' active' : '') +
+            '" data-preset="' + escapeHtml(preset.name) + '"><b>' + escapeHtml(preset.name) +
+            (active ? ' · 当前' : '') + '</b><small>' + escapeHtml(preset.description) + '</small></button>';
+        });
+        html += '</div>' + (data.preset ? '' : '<p class="setup-hint">现在的设置是手动调过的，选一档会覆盖频率、晚点回复和状态附带这几项。</p>') +
+          '</section>';
+        html += '<section class="setup-step"><h4>2. 在哪里找你？</h4>';
+        if (!(data.sessions || []).length) {
+          html += '<p class="setup-hint">还没有订阅的聊天。在要她主动找你的私聊（或群）里发送 <code>/模拟人生 订阅会话</code>，然后点“刷新”。</p>' +
+            '<button type="button" class="mini-btn" data-setup-refresh>刷新</button>';
+        } else {
+          html += '<div class="setup-sessions">' + data.sessions.map(function (session) {
+            return '<div class="setup-session"><span>' + escapeHtml(session.kind) + '</span><code>' +
+              escapeHtml(session.umo) + '</code><button type="button" class="mini-btn" data-setup-test="' +
+              escapeHtml(session.umo) + '">3. 试发一条</button></div>';
+          }).join('') + '</div>';
+        }
+        html += '</section><div class="setup-footer"><button type="button" class="mini-btn primary" data-setup-done>' +
+          (data.onboarded ? '关闭' : '完成，以后不再自动弹出') + '</button></div>';
+        body.innerHTML = html;
+        body.querySelectorAll('[data-preset]').forEach(function (button) {
+          button.addEventListener('click', function () {
+            postJson('/api/setup/preset', { name: button.dataset.preset }).then(function (result) {
+              showToast(result.ok ? '已切换到「' + button.dataset.preset + '」' : (result.error || '切换失败'));
+              renderSetup();
+            });
+          });
+        });
+        var refresh = body.querySelector('[data-setup-refresh]');
+        if (refresh) refresh.addEventListener('click', renderSetup);
+        body.querySelectorAll('[data-setup-test]').forEach(function (button) {
+          button.addEventListener('click', function () {
+            button.disabled = true;
+            button.textContent = '发送中...';
+            postJson('/api/setup/test', { umo: button.dataset.setupTest }).then(function (result) {
+              showToast(result.ok ? '已经发出去了，去聊天里看看' : (result.error || '没发出去'));
+              button.disabled = false;
+              button.textContent = '3. 再试一次';
+            });
+          });
+        });
+        body.querySelector('[data-setup-done]').addEventListener('click', function () {
+          postJson('/api/setup/done', {}).finally(closeSetup);
+        });
+      })
+      .catch(function (error) {
+        body.innerHTML = '<p class="inventory-empty">' + escapeHtml(error && error.message ? error.message : '读取失败') + '</p>';
+      });
+  }
+
+  // Pops up once on a fresh install; afterwards it lives in the 功能 menu.
+  function maybeOpenSetup() {
+    fetch('/api/setup', { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (data.ok && !data.onboarded && !new URLSearchParams(window.location.search).get('time')) openSetup();
+      })
+      .catch(function () {});
+  }
+  // ---- Companion features: what she notices, remembers and does on her own ----
+
+  function openCompanion() {
+    $('companion-modal').classList.remove('hidden');
+    renderCompanion();
+  }
+
+  function closeCompanion() {
+    $('companion-modal').classList.add('hidden');
+  }
+
+  function renderCompanion() {
+    var body = $('companion-body');
+    body.innerHTML = '<p class="inventory-empty">正在读取设置...</p>';
+    fetch('/api/companion', { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '读取失败');
+        var html = '';
+        (data.groups || []).forEach(function (group) {
+          html += '<section class="setup-step"><h4>' + escapeHtml(group.title) + '</h4>';
+          group.items.forEach(function (item) {
+            var blocked = item.needs && !item.needs_on;
+            html += '<label class="companion-row' + (blocked ? ' blocked' : '') + '"><input type="checkbox" data-companion="' +
+              escapeHtml(item.key) + '"' + (item.value ? ' checked' : '') + '><span><b>' + escapeHtml(item.label) + '</b><small>' +
+              escapeHtml(item.hint) + (blocked ? '（要先打开「' + escapeHtml(item.needs_label) + '」）' : '') + '</small></span></label>';
+          });
+          html += '</section>';
+        });
+        body.innerHTML = html;
+      })
+      .catch(function (error) {
+        body.innerHTML = '<p class="inventory-empty">' + escapeHtml(error && error.message ? error.message : '读取失败') + '</p>';
+      });
+  }
+
+  function saveCompanion(key, value) {
+    fetch('/api/companion', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: key, value: value })
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '保存失败');
+        showToast(value ? '已打开' : '已关闭');
+        renderCompanion();
+      })
+      .catch(function (error) {
+        showToast(error && error.message ? error.message : '保存失败');
+        renderCompanion();
+      });
+  }
+  // ---- 生成人格: fill in what she should be like, get a persona written for this plugin ----
+
+  function openPersonaBuilder() {
+    $('persona-modal').classList.remove('hidden');
+    var name = $('persona-form').elements.name;
+    if (name && !name.value) name.focus();
+  }
+
+  function closePersonaBuilder() {
+    $('persona-modal').classList.add('hidden');
+  }
+
+  function personaFields() {
+    var data = {};
+    Array.prototype.forEach.call($('persona-form').elements, function (field) {
+      if (!field.name || (field.type === 'radio' && !field.checked)) return;
+      data[field.name] = String(field.value || '').trim();
+    });
+    return data;
+  }
+
+  function setPersonaStatus(text, bad) {
+    var status = $('persona-status');
+    status.textContent = text || '';
+    status.classList.toggle('bad', !!bad);
+  }
+
+  function generatePersona() {
+    var fields = personaFields();
+    if (!fields.name && !fields.existing) {
+      setPersonaStatus('先填她的名字', true);
+      $('persona-form').elements.name.focus();
+      return;
+    }
+    var button = $('persona-generate');
+    button.disabled = true;
+    setPersonaStatus('正在写，通常要半分钟左右……');
+    postJson('/api/persona/generate', fields)
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '生成失败');
+        $('persona-result').value = data.text || '';
+        $('persona-id').value = data.persona_id || fields.name;
+        $('persona-result-box').classList.remove('hidden');
+        renderPersonaRemoved(data.removed || [], data.missed || []);
+        setPersonaStatus(data.note || '写好了，可以直接改，满意了再复制或保存');
+      })
+      .catch(function (error) {
+        setPersonaStatus(error.message || '生成失败', true);
+      })
+      .then(function () {
+        button.disabled = false;
+      });
+  }
+
+  function renderPersonaRemoved(removed, missed) {
+    var box = $('persona-removed');
+    if (!removed.length && !missed.length) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    var html = '';
+    if (removed.length) {
+      html += '<b>删掉了这 ' + removed.length + ' 句（和插件冲突）：</b><ul>' +
+        removed.map(function (line) { return '<li>' + escapeHtml(line) + '</li>'; }).join('') + '</ul>';
+    }
+    if (missed.length) {
+      html += '<b>这几句模型说要删，但原文里没找到一模一样的，没有删，请自己看一眼：</b><ul>' +
+        missed.map(function (line) { return '<li>' + escapeHtml(line) + '</li>'; }).join('') + '</ul>';
+    }
+    box.innerHTML = html;
+    box.classList.remove('hidden');
+  }
+  function copyPersona() {
+    var box = $('persona-result');
+    var text = box.value;
+    var done = function () { showToast('已复制，到 AstrBot 的人格设置里粘贴'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () {
+        box.select();
+        document.execCommand('copy');
+        done();
+      });
+    } else {
+      box.select();
+      document.execCommand('copy');
+      done();
+    }
+  }
+
+  function savePersona() {
+    var text = $('persona-result').value.trim();
+    var personaId = $('persona-id').value.trim();
+    if (!text || !personaId) {
+      setPersonaStatus('先生成人格并填一个人格 ID', true);
+      return;
+    }
+    var button = $('persona-save');
+    button.disabled = true;
+    postJson('/api/persona/save', { text: text, persona_id: personaId })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '保存失败');
+        setPersonaStatus('已存为人格「' + data.persona_id + '」，到 AstrBot 里切换过去就能用');
+        showToast('已新建人格「' + data.persona_id + '」');
+      })
+      .catch(function (error) {
+        setPersonaStatus(error.message || '保存失败', true);
+      })
+      .then(function () {
+        button.disabled = false;
+      });
+  }
+
+  function loadCurrentPersona() {
+    var button = $('persona-load-current');
+    button.disabled = true;
+    fetch('/api/persona/current', { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '读取失败');
+        var form = $('persona-form').elements;
+        form.existing.value = data.text || '';
+        if (data.name && !form.name.value) form.name.value = data.name;
+        if (data.owner_title && !form.owner_title.value) form.owner_title.value = data.owner_title;
+        setPersonaStatus('已读取当前人格' + (data.persona_id ? '「' + data.persona_id + '」' : '') + '，点「生成」改写' + (data.truncated ? '（原文较长，模型只检查前 8000 字）' : ''));
+      })
+      .catch(function (error) {
+        setPersonaStatus(error.message || '读取失败', true);
+      })
+      .then(function () {
+        button.disabled = false;
+      });
+  }
+  function initPersonaBuilder() {
+    $('persona-open').addEventListener('click', function () {
+      closeSystem();
+      openPersonaBuilder();
+    });
+    $('persona-close').addEventListener('click', closePersonaBuilder);
+    $('persona-modal').addEventListener('click', function (event) {
+      if (event.target === $('persona-modal')) closePersonaBuilder();
+    });
+    $('persona-form').addEventListener('submit', function (event) {
+      event.preventDefault();
+      generatePersona();
+    });
+    $('persona-generate').addEventListener('click', generatePersona);
+    $('persona-copy').addEventListener('click', copyPersona);
+    $('persona-load-current').addEventListener('click', loadCurrentPersona);
+    $('persona-save').addEventListener('click', savePersona);
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && !$('persona-modal').classList.contains('hidden')) closePersonaBuilder();
+    });
+  }  // ---- 日程控制台: a day's weather and what that day must contain — tomorrow before it is planned,
+  //      today by planning the rest of it again ----
+
+  var tomorrowData = null;
+  var tomorrowDay = 'tomorrow';
+  var tomorrowBusy = false;
+  var tomorrowResult = null;
+  var CUSTOM_WEATHER = '__custom__';
+
+  function openTomorrow() {
+    $('tomorrow-modal').classList.remove('hidden');
+    loadTomorrow();
+  }
+
+  function closeTomorrow() {
+    $('tomorrow-modal').classList.add('hidden');
+  }
+
+  function loadTomorrow() {
+    $('tomorrow-body').innerHTML = '<p class="inventory-empty">正在读取这一天的设定...</p>';
+    fetch('/api/tomorrow?day=' + tomorrowDay, { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '读取失败');
+        renderTomorrow(data);
+      })
+      .catch(function (error) {
+        $('tomorrow-body').innerHTML = '<p class="inventory-empty">' +
+          escapeHtml(error && error.message ? error.message : '读取失败') + '</p>';
+      });
+  }
+
+  function tomorrowPreset(name) {
+    return ((tomorrowData && tomorrowData.presets) || []).filter(function (item) { return item.condition === name; })[0] || null;
+  }
+
+  function renderTomorrow(data) {
+    tomorrowData = data;
+    var weather = data.weather || {};
+    var today = data.day === 'today';
+    var locked = !!data.locked || tomorrowBusy;
+    var off = locked ? ' disabled' : '';
+    var known = !!tomorrowPreset(weather.condition);
+    var day = String(data.date || '').slice(5).replace('-', ' 月 ') + ' 日 ' + (data.weekday || '');
+    $('tomorrow-day').textContent = day + (today ? ' · 天气马上生效，行程要重排今天才排进去' : ' · 她排这一天的日程时照这里来');
+
+    var html = '<div class="tomorrow-days" role="tablist">' +
+      '<button type="button" role="tab" class="mini-btn' + (today ? ' active' : '') + '" data-tomorrow-day="today" aria-selected="' + today + '">今天</button>' +
+      '<button type="button" role="tab" class="mini-btn' + (today ? '' : ' active') + '" data-tomorrow-day="tomorrow" aria-selected="' + !today + '">明天</button></div>';
+    if (data.locked) {
+      html += '<p class="tomorrow-locked">这一天的日程已经排好了，现在改天气和行程来不及用上。等过了零点，在「今天」里改。</p>';
+    }
+
+    html += '<section class="setup-step"><h4>天气</h4>' +
+      '<p class="tomorrow-now"><b>' + escapeHtml(weather.label || '') + '</b><span class="tomorrow-tag' +
+      (weather.set_by_hand ? ' by-hand">你设定的' : '">模拟天气') + '</span>' +
+      (weather.description ? '<small>' + escapeHtml(weather.description) + '</small>' : '') + '</p>' +
+      '<div class="tomorrow-form">' +
+      '<label>天气<select id="tomorrow-condition"' + off + '>' +
+      (data.presets || []).map(function (item) {
+        return '<option value="' + escapeHtml(item.condition) + '"' + (item.condition === weather.condition ? ' selected' : '') + '>' +
+          escapeHtml(item.condition) + '</option>';
+      }).join('') +
+      '<option value="' + CUSTOM_WEATHER + '"' + (known ? '' : ' selected') + '>自己写…</option></select></label>' +
+      '<label class="tomorrow-custom' + (known ? ' hidden' : '') + '">名称<input type="text" id="tomorrow-condition-custom" maxlength="' +
+      ((data.limits || {}).condition || 8) + '" placeholder="例如 大雪" value="' + (known ? '' : escapeHtml(weather.condition || '')) + '"' + off + '></label>' +
+      '<label>最低<input type="number" id="tomorrow-low" min="-30" max="45" step="1" value="' + escapeHtml(weather.temperature_low) + '"' + off + '></label>' +
+      '<label>最高<input type="number" id="tomorrow-high" min="-30" max="45" step="1" value="' + escapeHtml(weather.temperature_high) + '"' + off + '></label>' +
+      '<label class="tomorrow-wide">说明<input type="text" id="tomorrow-description" maxlength="160" placeholder="可以不填" value="' +
+      escapeHtml(weather.description || '') + '"' + off + '></label>' +
+      '</div>' +
+      '<div class="reminder-actions"><button type="button" class="mini-btn" id="tomorrow-weather-save"' + off + '>设定这天的天气</button>' +
+      (weather.set_by_hand ? '<button type="button" class="mini-btn" id="tomorrow-weather-clear"' + off + '>改回模拟天气（' +
+        escapeHtml((data.simulated || {}).label || '') + '）</button>' : '') + '</div>' +
+      '<small class="tomorrow-hint">' + (today
+        ? '设定后她今天说起天气就按这个来；已经排好的活动不会自己变，想让安排也跟着天气改，在下面重排今天。'
+        : '排日程、穿搭和「明天要下雨」这类提醒都会按这里的天气来。雨、雪、大风、寒冷的日子她会少出门。') + '</small>' +
+      '</section>';
+
+    var entries = data.entries || [];
+    html += '<section class="setup-step"><h4>必须安排的行程</h4>';
+    if (entries.length) {
+      html += '<div class="tomorrow-entries">' + entries.map(function (entry) {
+        return '<div class="tomorrow-entry' + (entry.must ? '' : ' wish') + '">' +
+          '<time>' + (entry.start ? escapeHtml(entry.start + '–' + entry.end) : (entry.must ? '时间不限' : '预留要求')) + '</time>' +
+          '<span>' + escapeHtml(entry.text || '') + (entry.days > 1 ? '<small>（连着 ' + entry.days + ' 天的要求，删掉就都没了）</small>' : '') + '</span>' +
+          '<button type="button" class="mini-btn" data-tomorrow-remove="' + escapeHtml(entry.id) + '" title="删掉这一条"' + off + '>×</button></div>';
+      }).join('') + '</div>';
+    } else {
+      html += '<p class="inventory-empty">' + (today ? '还没有。加上之后点「重排今天」，才会排进今天的日程。' : '还没有。加上的每一条，她那天的日程里都会有单独的一段。') + '</p>';
+    }
+    html += '<div class="tomorrow-form">' +
+      '<label>从<input type="time" id="tomorrow-start"' + off + '></label>' +
+      '<label>到<input type="time" id="tomorrow-end"' + off + '></label>' +
+      '<label class="tomorrow-wide">做什么<input type="text" id="tomorrow-text" maxlength="' + ((data.limits || {}).text || 120) +
+      '" placeholder="例如 去书店买手账"' + off + '></label></div>' +
+      '<div class="reminder-actions"><button type="button" class="mini-btn" id="tomorrow-add"' + off + '>加上这一条</button></div>' +
+      '<small class="tomorrow-hint">时间可以不填，由她自己找时段。排日程时会核对每一条都排进去了，没排进去就让模型重排；' +
+      '最后一次仍缺的话照常采用日程，并在日志里记一笔。</small></section>';
+
+    if (today && data.can_drive) {
+      html += '<section class="setup-step"><h4>开车出门</h4><div class="tomorrow-form">' +
+        '<label>去哪儿<select id="tomorrow-drive-to"' + off + '>' + (data.destinations || []).map(function (name) {
+          return '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + '</option>';
+        }).join('') + '</select></label>' +
+        '<label>谁开车<select id="tomorrow-drive-who"' + off + '><option value="master">我载她去</option><option value="self">她自己开</option></select></label>' +
+        '<label>几点出发<input type="time" id="tomorrow-drive-start"' + off + '></label>' +
+        '<label>待多久<select id="tomorrow-drive-stay"' + off + '>' + (data.stays || [120]).map(function (minutes) {
+          return '<option value="' + minutes + '"' + (minutes === 120 ? ' selected' : '') + '>' + (minutes / 60) + ' 小时</option>';
+        }).join('') + '</select></label></div>' +
+        '<div class="reminder-actions"><button type="button" class="mini-btn tomorrow-go" id="tomorrow-drive"' + off + '>排进今天的日程</button></div>' +
+        '<small class="tomorrow-hint">和车库里选目的地、选谁开车是同一件事，只是定在今天稍后的时间。直接写进日程，不经过模型：' +
+        '去程和回程各半小时，这段时间原来的安排会被顶掉。</small></section>';
+    }
+
+    if (today) {
+      html += '<section class="setup-step"><h4>重排今天</h4>' +
+        '<div class="reminder-actions"><button type="button" class="mini-btn tomorrow-go" id="tomorrow-rewrite"' +
+        (data.can_rewrite && !tomorrowBusy ? '' : ' disabled') + '>' + (tomorrowBusy ? '正在重排，大约要一分钟…' : '按上面的天气和行程重排今天') + '</button></div>' +
+        '<small class="tomorrow-hint">' + (data.can_rewrite
+          ? '会调用一次排日程的模型：已经过去的时段照原样保留，从现在往后重新安排，穿搭不变。'
+          : '这里排不了日程，在聊天里发「/日程 重写」。') + '</small>';
+      if (tomorrowResult && tomorrowDay === 'today') {
+        if ((tomorrowResult.left_out || []).length) {
+          html += '<p class="tomorrow-locked">这几条这次没排进去：' + tomorrowResult.left_out.map(escapeHtml).join('；') + '。可以再重排一次。</p>';
+        }
+        html += '<div class="tomorrow-timeline">' + (tomorrowResult.timeline || []).map(function (item) {
+          return '<div><time>' + escapeHtml(item.start + '–' + item.end) + '</time><span>' + escapeHtml(item.activity || '') +
+            (item.location ? '<small>' + escapeHtml(item.location) + '</small>' : '') + '</span></div>';
+        }).join('') + '</div>';
+      }
+      html += '</section>';
+    }
+
+    $('tomorrow-body').innerHTML = html;
+  }
+
+  function tomorrowPost(endpoint, payload, done) {
+    payload.day = tomorrowDay;
+    fetch('/api/tomorrow/' + endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '没保存上');
+        if (data.timeline) tomorrowResult = data;
+        renderTomorrow(data);
+        showToast(done);
+        if (data.timeline && typeof fetchState === 'function') fetchState();
+      })
+      .catch(function (error) {
+        showToast(error && error.message ? error.message : '没保存上');
+      });
+  }
+
+  function tomorrowConditionChanged() {
+    var value = $('tomorrow-condition').value;
+    var custom = value === CUSTOM_WEATHER;
+    var label = $('tomorrow-condition-custom').closest('label');
+    label.classList.toggle('hidden', !custom);
+    if (custom) {
+      $('tomorrow-condition-custom').focus();
+      return;
+    }
+    var preset = tomorrowPreset(value);
+    if (!preset) return;
+    // each kind of weather comes with the temperatures it usually has that day
+    $('tomorrow-low').value = preset.temperature_low;
+    $('tomorrow-high').value = preset.temperature_high;
+    $('tomorrow-description').value = preset.description || '';
+  }
+
+  function saveTomorrowWeather() {
+    var chosen = $('tomorrow-condition').value;
+    var condition = chosen === CUSTOM_WEATHER ? $('tomorrow-condition-custom').value.trim() : chosen;
+    if (!condition) {
+      showToast('写一下是什么天气');
+      return;
+    }
+    var low = parseInt($('tomorrow-low').value, 10);
+    var high = parseInt($('tomorrow-high').value, 10);
+    if (isNaN(low) || isNaN(high)) {
+      showToast('气温要填整数');
+      return;
+    }
+    tomorrowPost('weather', {
+      condition: condition,
+      temperature_low: low,
+      temperature_high: high,
+      description: $('tomorrow-description').value.trim()
+    }, '天气设好了');
+  }
+
+  function addTomorrowEntry() {
+    var text = $('tomorrow-text').value.trim();
+    if (!text) {
+      showToast('写一下要安排什么');
+      $('tomorrow-text').focus();
+      return;
+    }
+    tomorrowPost('must/add', { text: text, start: $('tomorrow-start').value, end: $('tomorrow-end').value }, '加上了');
+  }
+
+  function driveToday() {
+    var start = $('tomorrow-drive-start').value;
+    if (!start) {
+      showToast('选一下几点出发');
+      $('tomorrow-drive-start').focus();
+      return;
+    }
+    tomorrowPost('drive', {
+      destination: $('tomorrow-drive-to').value,
+      driver: $('tomorrow-drive-who').value,
+      start: start,
+      stay: parseInt($('tomorrow-drive-stay').value, 10)
+    }, '排进今天的日程了');
+  }
+
+  function rewriteToday() {
+    if (tomorrowBusy) return;
+    tomorrowBusy = true;
+    tomorrowResult = null;
+    if (tomorrowData) renderTomorrow(tomorrowData);
+    fetch('/api/tomorrow/rewrite', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ day: 'today' })
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        tomorrowBusy = false;
+        if (!data.ok) throw new Error(data.error || '没排成');
+        tomorrowResult = data;
+        if (tomorrowDay === 'today') renderTomorrow(data);
+        showToast('今天的日程重排好了');
+        if (typeof fetchState === 'function') fetchState();
+      })
+      .catch(function (error) {
+        tomorrowBusy = false;
+        if (tomorrowData && tomorrowDay === 'today') renderTomorrow(tomorrowData);
+        showToast(error && error.message ? error.message : '没排成');
+      });
+  }
+
+  function bindTomorrow() {
+    $('tomorrow-toggle').addEventListener('click', openTomorrow);
+    $('tomorrow-close').addEventListener('click', closeTomorrow);
+    $('tomorrow-body').addEventListener('change', function (event) {
+      if (event.target.id === 'tomorrow-condition') tomorrowConditionChanged();
+    });
+    $('tomorrow-body').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && event.target.id === 'tomorrow-text') addTomorrowEntry();
+    });
+    $('tomorrow-body').addEventListener('click', function (event) {
+      var tab = event.target.closest('[data-tomorrow-day]');
+      if (tab) {
+        if (tab.getAttribute('data-tomorrow-day') !== tomorrowDay) {
+          tomorrowDay = tab.getAttribute('data-tomorrow-day');
+          loadTomorrow();
+        }
+        return;
+      }
+      var remove = event.target.closest('[data-tomorrow-remove]');
+      if (remove) {
+        tomorrowPost('must/remove', { id: remove.getAttribute('data-tomorrow-remove') }, '删掉了');
+        return;
+      }
+      var button = event.target.closest('button');
+      if (!button) return;
+      if (button.id === 'tomorrow-weather-save') saveTomorrowWeather();
+      if (button.id === 'tomorrow-weather-clear') tomorrowPost('weather', { clear: true }, '改回模拟天气了');
+      if (button.id === 'tomorrow-add') addTomorrowEntry();
+      if (button.id === 'tomorrow-rewrite') rewriteToday();
+      if (button.id === 'tomorrow-drive') driveToday();
+    });
+  }
   function loadShop() {
     var category = $('shop-category').value;
     var data = state.data || {};
@@ -9648,10 +11154,10 @@
     var info = data.affection || {};
     var score = Number(info.score || 0);
     var actions = [
-      { id: 'headpat', label: '摸摸头', text: '（你摸了摸月月的头）', need: 100, points: 2 },
-      { id: 'handhold', label: '牵手', text: '（你伸手牵住月月）', need: 250, points: 3 },
-      { id: 'hug', label: '抱抱', text: '（你抱了抱月月）', need: 450, points: 4 },
-      { id: 'kiss', label: '亲一下', text: '（你凑近亲了亲月月）', need: 650, points: 6 }
+      { id: 'headpat', label: '摸摸头', text: ('（你摸了摸' + herName() + '的头）'), need: 100, points: 2 },
+      { id: 'handhold', label: '牵手', text: ('（你伸手牵住' + herName() + '）'), need: 250, points: 3 },
+      { id: 'hug', label: '抱抱', text: ('（你抱了抱' + herName() + '）'), need: 450, points: 4 },
+      { id: 'kiss', label: '亲一下', text: ('（你凑近亲了亲' + herName() + '）'), need: 650, points: 6 }
     ];
     var next = info.next_score
       ? '距离下一阶段还差 ' + Math.max(0, Number(info.next_score) - score) + ' 点'
@@ -9672,7 +11178,8 @@
         Number(info.daily_cap) +
         (dailyLeft > 0 ? ' · 还能加 ' + dailyLeft : ' · 今天的好感已满') + '</div>';
     }
-    html += '<div class="relations-nickname"><label>怎么称呼她</label>' +
+    // nickname 是她对主人的称呼（后端提示词：你称呼主人为「…」）
+    html += '<div class="relations-nickname"><label>' + escapeHtml(herName()) + '怎么称呼你</label>' +
       '<input id="relations-nickname" maxlength="12" value="' +
       escapeHtml(info.nickname || '主人') + '">' +
       '<button type="button" class="mini-btn" id="relations-nickname-save">保存</button>' +
@@ -9806,14 +11313,14 @@
       showToast('还没有关系记录可以导出');
       return;
     }
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
     var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
-    link.download = '虚拟人生-关系年表-' + day + '.csv';
+    link.download = '模拟人生-关系年表-' + day + '.csv';
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -9842,6 +11349,11 @@
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '称呼没保存');
         showToast('称呼已改为「' + data.nickname + '」');
+        // 先把新称呼写回本地状态，再重画；否则会按旧的 state.data 画回旧称呼
+        if (state.data) {
+          state.data.affection = state.data.affection || {};
+          state.data.affection.nickname = data.nickname;
+        }
         renderRelations();
         fetchState();
       })
@@ -9970,7 +11482,7 @@
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = palette.title;
     ctx.font = '600 30px "Microsoft YaHei", sans-serif';
-    ctx.fillText('虚拟人生 · 生活周报', 56, 68);
+    ctx.fillText('模拟人生 · 生活周报', 56, 68);
     ctx.fillStyle = palette.sub;
     ctx.font = '18px "Microsoft YaHei", sans-serif';
     ctx.fillText(
@@ -10020,11 +11532,11 @@
     ctx.fillText('支出 ' + Number(report.expense || 0) + ' 元', 300, 462);
     ctx.fillText('余额 ' + Number(report.balance || 0) + ' 元', 544, 462);
     ctx.fillText('关系 ' + String(report.affection_level || '陌生'), 788, 462);
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var download = function (href) {
       var link = document.createElement('a');
       link.href = href;
-      link.download = '虚拟人生-周报图表-' + day + '.png';
+      link.download = '模拟人生-周报图表-' + day + '.png';
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -10142,12 +11654,30 @@
     var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
-    link.download = '虚拟人生-周报-' + String(report.end || new Date().toISOString().slice(0, 10)) + '.csv';
+    link.download = '模拟人生-周报-' + String(report.end || dateKeyFromDate(new Date())) + '.csv';
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     showToast('周报已导出');
+  }
+
+  // Habits she keeps, just picked up, or is letting go (from the last two weeks of schedules).
+  function habitsSection(habits) {
+    if (!habits) return '';
+    var groups = [
+      ['kept', '坚持中', function (item) { return '近 7 天 ' + item.recent + ' 天' + (item.since ? ' · 从 ' + String(item.since).slice(5) + ' 起' : ''); }],
+      ['new', '刚开始', function (item) { return '这周 ' + item.recent + ' 天'; }],
+      ['slipping', '快放下了', function (item) { return '上周 ' + item.earlier + ' 天 → 这周 ' + item.recent + ' 天'; }]
+    ];
+    var rows = '';
+    groups.forEach(function (group) {
+      (habits[group[0]] || []).forEach(function (item) {
+        rows += '<div class="weekly-entry"><span>' + escapeHtml(group[1]) + '</span><b>' +
+          escapeHtml(item.name || '') + '</b><small>' + escapeHtml(group[2](item)) + '</small></div>';
+      });
+    });
+    return rows ? '<div class="weekly-section"><h4>生活习惯</h4>' + rows + '</div>' : '';
   }
 
   function renderWeekly() {
@@ -10165,12 +11695,15 @@
         ? '最近三十天'
         : '最近七天';
     body.innerHTML = '<p class="inventory-empty">整理这一段时间...</p>';
+    // 快速切换范围时，只认最后一次请求的结果
+    var token = state.weeklyToken = (state.weeklyToken || 0) + 1;
     fetch('/api/weekly?persona=' + encodeURIComponent(persona) +
       '&days=' + days, {
       cache: 'no-store'
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (token !== state.weeklyToken) return;
         if (!data.ok) throw new Error(data.error || '周报打不开');
         var report = data.report || {};
         var previous = data.previous || {};
@@ -10330,9 +11863,11 @@
           });
           html += '</div>';
         }
+        html += habitsSection(data.habits);
         body.innerHTML = html;
       })
       .catch(function (error) {
+        if (token !== state.weeklyToken) return;
         body.innerHTML = '<p class="inventory-empty">' +
           escapeHtml(error && error.message ? error.message : '周报打不开') +
           '</p>';
@@ -10434,7 +11969,7 @@
       return;
     }
     var day = String((state.data && state.data.plan_date) || '') ||
-      new Date().toISOString().slice(0, 10);
+      dateKeyFromDate(new Date());
     var lines = [
       '今日穿搭 · ' + day,
       '风格：' + String(outfit.style || ''),
@@ -10537,7 +12072,7 @@
     var statusLabels = {
       healthy: '身体状态良好', sick: '生病中', recovering: '恢复中'
     };
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var lines = [
       '健康记录 · ' + day,
       '当前状态：' + (statusLabels[health.status] || '未知'),
@@ -10626,7 +12161,7 @@
       state.activityQuery = '';
       $('activity-search').value = '';
     }
-    $('activity-sub').textContent = '最近发生的小事';
+    $('activity-sub').textContent = '最近一周发生的事';
     $('activity-body').innerHTML =
       '<p class="inventory-empty">正在整理最近的生活...</p>';
     $('activity-modal').classList.remove('hidden');
@@ -10658,8 +12193,9 @@
   function renderActivity() {
     var events = state.activityEvents || [];
     var filters = [
-      ['all', '全部'], ['diary', '日记'], ['world', '小世界'],
-      ['cooking', '下厨'], ['money', '钱包'],
+      ['all', '全部'], ['meal', '吃饭'], ['way', '路上'],
+      ['together', '和主人'], ['life', '日常'], ['diary', '日记'],
+      ['world', '小世界'], ['cooking', '下厨'], ['money', '钱包'],
       ['garage', '出车'], ['health', '健康']
     ];
     var kindCounts = { all: events.length };
@@ -10716,12 +12252,14 @@
       return '<div class="activity-date">' +
         escapeHtml(activityDayLabel(day)) + '</div>' +
         groupMap[day].map(function (event) {
+          var copy = event.detail
+            ? '<b>' + escapeHtml(event.title || '一件小事') + '</b><small>' + escapeHtml(event.detail) + '</small>'
+            : '<b class="activity-plain">' + escapeHtml(event.title || '一件小事') + '</b>';
           return '<div class="activity-row clickable" data-activity-kind="' +
             escapeHtml(event.kind || '') + '" role="button" tabindex="0" ' +
             'title="查看详情"><span class="activity-icon">' +
-            escapeHtml(event.icon || '·') + '</span><div class="activity-copy"><b>' +
-            escapeHtml(event.title || '一件小事') + '</b><small>' +
-            escapeHtml(event.detail || '') + '</small></div><em>' +
+            escapeHtml(event.icon || '·') + '</span><div class="activity-copy">' +
+            copy + '</div><em>' +
             escapeHtml(activityTimeText(event.at)) + '</em></div>';
         }).join('');
     }).join('');
@@ -10737,6 +12275,7 @@
       return;
     }
     var kindLabels = {
+      meal: '吃饭', way: '路上', together: '和主人', life: '日常',
       diary: '日记', world: '小世界', cooking: '下厨',
       money: '钱包', garage: '出车', health: '健康'
     };
@@ -10750,7 +12289,7 @@
         String(event.detail || '')
       ].map(csvCell).join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
@@ -11112,19 +12651,192 @@
       showToast('没有可导出的记忆');
       return;
     }
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
     var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
-    link.download = '虚拟人生-记忆-' + day + '.csv';
+    link.download = '模拟人生-记忆-' + day + '.csv';
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     showToast('记忆已导出');
+  }
+
+  // Things she keeps in mind: what the owner mentioned in chat, and the owner's special days.
+  function loadReminders() {
+    var box = $('memory-reminders');
+    if (!box) return;
+    var persona = (state.data && state.data.persona) || '';
+    fetch('/api/reminders?persona=' + encodeURIComponent(persona), { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '读取失败');
+        state.remindersData = data;
+        renderReminders();
+      })
+      .catch(function (error) {
+        box.innerHTML = '<small>记着的事</small><p class="inventory-empty">' +
+          escapeHtml(error && error.message ? error.message : '读取失败') + '</p>';
+      });
+  }
+
+  function reminderWhen(item) {
+    if (item.due_now) return '这会儿就想问';
+    var text = String(item.due || '');
+    return text.slice(5, 10).replace('-', '/') + ' ' + text.slice(11, 16) + ' 以后问';
+  }
+
+  function renderReminders() {
+    var box = $('memory-reminders');
+    var data = state.remindersData;
+    if (!box || !data) return;
+    var html = '<small>记着要问你的事</small>';
+    var items = data.followups || [];
+    if (!data.follow_up_enabled) {
+      html += '<p class="inventory-empty">「惦记主人说过的事」在配置里关掉了</p>';
+    } else if (!items.length) {
+      html += '<p class="inventory-empty">暂时没有。私聊里说「明天面试」「有点发烧」这类事，她会记下来到时候问你</p>';
+    } else {
+      html += items.map(function (item) {
+        return '<div class="reminder-row"><span>' + (item.topic === '纪念日' ? '🎂' : item.topic === '身体' ? '🤒' : item.topic === '周记' ? '📓' : item.topic === '她答应的' ? '🤙' : '📌') +
+          '</span><b title="' + escapeHtml(item.text || '') + '">' + escapeHtml(item.text || '') + '</b><small>' +
+          escapeHtml(reminderWhen(item)) + '</small><button type="button" class="mini-btn" data-reminder-close="' +
+          escapeHtml(item.id || '') + '" data-reminder-umo="' + escapeHtml(item.umo || '') + '" title="不用问了">不用问</button></div>';
+      }).join('');
+    }
+    html += '<small>你的喜好</small>';
+    var profile = data.profile || [];
+    if (!data.profile_enabled) {
+      html += '<p class="inventory-empty">「记住主人的喜好」在配置里关掉了</p>';
+    } else {
+      html += '<div class="reminder-chips">' + (profile.length ? profile.map(function (item) {
+        return '<span class="profile-chip ' + escapeHtml(item.kind || '') + '">' + escapeHtml(item.text || '') +
+          '<button type="button" data-profile-remove="' + escapeHtml(item.id || '') + '" title="删掉这一条">×</button></span>';
+      }).join('') : '<p class="inventory-empty">私聊里说「我不吃香菜」「我最爱喝冰美式」，她会记下来</p>') + '</div>' +
+        '<div class="reminder-add"><input id="profile-add-input" maxlength="30" placeholder="自己加一条，例如：不吃香菜、怕冷、喜欢猫">' +
+        '<button type="button" class="mini-btn" id="profile-add">添加</button></div>';
+    }
+    var people = data.people || [];
+    if (people.length) {
+      html += '<small>你身边的人</small><div class="owner-people">' + people.map(function (person) {
+        var facts = person.facts || [];
+        return '<div><b>' + escapeHtml(person.key) + '</b><span title="' + escapeHtml(facts.join(' / ')) + '">' +
+          escapeHtml(facts[facts.length - 1] || '') + '</span><button type="button" data-person-remove="' +
+          escapeHtml(person.key) + '" title="忘掉这个人">×</button></div>';
+      }).join('') + '</div>';
+    }
+    var routines = data.routines || [];
+    if (routines.length) {
+      html += '<small>你的固定安排</small><div class="reminder-chips">' + routines.map(function (item) {
+        return '<span class="profile-chip routine">' + escapeHtml(item.text || '') +
+          '<button type="button" data-routine-remove="' + escapeHtml(item.id || '') + '" title="删掉这一条">×</button></span>';
+      }).join('') + '</div>';
+    }
+    if ((data.rhythm || []).length) {
+      html += '<small>你的作息</small><p class="reminder-note">' + data.rhythm.map(escapeHtml).join('<br>') +
+        '。你平时睡觉的时段她不主动找你，早上会在你醒来后不久说声早。</p>';
+    }
+    var timeline = data.timeline || [];
+    if (timeline.length) {
+      html += '<small>我们的时间线</small><div class="our-timeline">' + timeline.map(function (item) {
+        return '<div><span>' + escapeHtml(item.icon || '•') + '</span><time>' + escapeHtml(String(item.date || '').replace(/-/g, '/')) +
+          '</time><b>' + escapeHtml(item.text || '') + '</b></div>';
+      }).join('') + '</div>';
+    }
+    html += '<small>纪念日</small>';
+    var upcoming = data.upcoming || [];
+    if (upcoming.length) {
+      html += '<div class="reminder-upcoming">' + upcoming.map(function (item) {
+        return '<span>' + escapeHtml(item.in_days === 0 ? '今天' : item.in_days + ' 天后') + ' · ' + escapeHtml(item.name) + '</span>';
+      }).join('') + '</div>';
+    }
+    html += '<textarea id="special-days-input" rows="3" placeholder="每行一个，例如：&#10;11-20 主人生日&#10;2025-05-20 认识纪念日">' +
+      escapeHtml((data.special_days || []).join('\n')) + '</textarea>' +
+      '<div class="reminder-actions"><button type="button" class="mini-btn" id="special-days-save">保存纪念日</button></div>';
+    if ((data.memory_files || []).length) {
+      html += '<small>关于你的记忆</small><p class="reminder-note">这些只存在你自己的机器人里，不会进「脱敏备份」。</p>' +
+        '<div class="reminder-actions"><button type="button" class="mini-btn" id="owner-memory-export">导出成文字</button>' +
+        '<button type="button" class="mini-btn danger" id="owner-memory-forget">全部忘掉</button></div>';
+    }
+    box.innerHTML = html;
+  }
+
+  function saveSpecialDays() {
+    var input = $('special-days-input');
+    if (!input) return;
+    var lines = input.value.split('\n').map(function (line) { return line.trim(); }).filter(Boolean);
+    fetch('/api/reminders/special_days', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lines: lines })
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '保存失败');
+        showToast('纪念日已保存');
+        loadReminders();
+      })
+      .catch(function (error) { showToast(error && error.message ? error.message : '保存失败'); });
+  }
+
+  function postReminder(endpoint, body, done) {
+    fetch('/api/reminders/' + endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '操作失败');
+        if (done) done(data);
+        loadReminders();
+      })
+      .catch(function (error) { showToast(error && error.message ? error.message : '操作失败'); });
+  }
+
+  function addProfile() {
+    var input = $('profile-add-input');
+    if (!input || !input.value.trim()) return;
+    postReminder('profile/add', { text: input.value.trim() }, function () { showToast('记下了'); });
+  }
+
+  function exportOwnerMemory() {
+    fetch('/api/reminders/export', { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '导出失败');
+        var blob = new Blob([data.text], { type: 'text/plain;charset=utf-8' });
+        var link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = '她记得的关于你的事.txt';
+        document.body.appendChild(link);
+        link.click();
+        window.setTimeout(function () { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+      })
+      .catch(function (error) { showToast(error && error.message ? error.message : '导出失败'); });
+  }
+
+  function forgetOwnerMemory() {
+    if (!window.confirm('让她忘掉关于你的所有记忆吗？\n\n喜好、身边的人、作息、固定安排、要问你的事、聊天回顾、往日今天、时间线都会删掉（自动备份里的也会删），不能恢复。她自己的日记、习惯和钱包不受影响。')) return;
+    postReminder('forget_all', { confirm: '忘掉' }, function () { showToast('她都忘掉了'); });
+  }
+
+  function closeReminder(id, umo) {
+    fetch('/api/reminders/close', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, umo: umo })
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '操作失败');
+        loadReminders();
+      })
+      .catch(function (error) { showToast(error && error.message ? error.message : '操作失败'); });
   }
 
   function renderMemory() {
@@ -11186,7 +12898,9 @@
           '<button type="button" class="memory-export" id="memory-export">导出</button>' +
           '</div>' +
           '<div id="memory-lists"></div>';
+        html = html.replace('<div class="memory-tools">', '<div class="memory-reminders" id="memory-reminders"></div><div class="memory-tools">');
         body.innerHTML = html;
+        loadReminders();
         var search = $('memory-search');
         if (search) {
           search.value = state.memoryQuery || '';
@@ -11249,14 +12963,14 @@
             csvCell(entry.summary || '')
           ].join(','));
         });
-        var day = new Date().toISOString().slice(0, 10);
+        var day = dateKeyFromDate(new Date());
         var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
           type: 'text/csv;charset=utf-8'
         });
         var url = URL.createObjectURL(blob);
         var link = document.createElement('a');
         link.href = url;
-        link.download = '虚拟人生-日记-' + day + '.csv';
+        link.download = '模拟人生-日记-' + day + '.csv';
         document.body.appendChild(link);
         link.click();
         link.remove();
@@ -11480,7 +13194,7 @@
         ''
       ].join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var filtered = Boolean(query) || (state.shelfFilter || 'all') !== 'all';
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
@@ -11628,7 +13342,7 @@
     if (pageParams.get('item')) state.pendingItem = pageParams.get('item');
     applyAnimations();
     applyRenderMode();
-    if (want3D()) ensure3DScripts();
+    if (want3D()) ensure3DScripts('core');
     if ($('render-toggle')) $('render-toggle').addEventListener('click', cycleRenderMode);
     $('anim-toggle').addEventListener('click', function () {
       state.animations = !state.animations;
@@ -11730,12 +13444,14 @@
       }
       if (String(item.id) === 'bed') {
         var waking = Boolean(state.userSleeping);
-        startInteraction({
+        var told = startInteraction({
           kind: 'chat',
           item_id: 'bed',
           action: waking ? '起床' : '睡觉',
           text: waking ? '我醒了，起床了。' : '我上床睡觉了，晚安。'
         }, waking ? '她抬起头' : '她放轻声音');
+        // 上一个互动还没结束时没有发出去，不能提示成功、也不能改睡觉状态
+        if (!told) return;
         showToast(waking ? '已告诉她你醒了' : '已告诉她你上床睡了');
         state.userSleeping = !waking;
         var button = $('interact-action');
@@ -11764,9 +13480,14 @@
           '，想' + (action || '待一会儿') + '，你在干嘛？'
       }, isDish ? '她坐下来' : '她抬起头');
     });
+    $('talk-open').addEventListener('click', function () {
+      closeFunctionMenu();
+      $('talk-input').focus({ preventScroll: true });
+      $('talk-panel').scrollIntoView({ block: 'center' });
+    });
     $('talk-send').addEventListener('click', sendChat);
     $('talk-input').addEventListener('keydown', function (event) {
-      if (event.key === 'Enter') {
+      if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && !event.repeat) {
         event.preventDefault();
         sendChat();
       }
@@ -11789,9 +13510,7 @@
       for (var i = 0; i < list.length; i++) {
         if (list[i].id === state.persona) index = i;
       }
-      state.persona = list[(index + 1) % list.length].id;
-      state.previewScene = null;
-      fetchState();
+      switchPanelPersona(list[(index + 1) % list.length].id);
     });
     $('follow-btn').addEventListener('click', function () {
       state.previewScene = null;
@@ -11823,9 +13542,37 @@
         renderCookDishes();
       });
     });
+    $('cook-cuisine').addEventListener('change', function () {
+      state.cookCuisine = this.value || 'all';
+      renderCookDishes();
+    });
+    $('cook-search').addEventListener('input', function (event) {
+      if (!event.isComposing) setCookQuery(this.value);
+    });
+    $('cook-search').addEventListener('compositionend', function () {
+      setCookQuery(this.value);
+    });
+    $('cook-unavailable-list').addEventListener('click', function (event) {
+      var button = event.target.closest('[data-shop-dish]');
+      if (button && !button.disabled) changeCookShopping({ dish: button.dataset.shopDish });
+    });
+    $('cook-shopping-items').addEventListener('click', function (event) {
+      var button = event.target.closest('[data-remove-grocery]');
+      if (button && !button.disabled) changeCookShopping({ remove: button.dataset.removeGrocery });
+    });
+    $('cook-shopping-refresh').addEventListener('click', function () {
+      if (!cookState.shoppingRequest) loadCookDishes();
+    });
     $('cook-stop').addEventListener('click', stopCookRound);
     $('cook-serve').addEventListener('click', serveCookedDish);
     $('cook-dishes').addEventListener('click', function (event) {
+      if (event.target.closest('[data-cook-clear-search]')) {
+        var input = $('cook-search');
+        input.value = '';
+        setCookQuery('');
+        input.focus();
+        return;
+      }
       var button = event.target.closest('.cook-dish');
       if (button) startCookGame(button.getAttribute('data-name'));
     });
@@ -11879,7 +13626,7 @@
     $('camera-toggle').addEventListener('click', enterCameraMode);
     $('camera-cancel').addEventListener('click', exitCameraMode);
     $('camera-character').addEventListener('click', function () {
-      if (cameraMode) takeCameraPhoto({ target: 'character' }, '拍一张月月');
+      if (cameraMode) takeCameraPhoto({ target: 'character' }, ('拍一张' + herName()));
     });
     $('camera-room').addEventListener('click', function () {
       if (cameraMode) takeCameraPhoto({ target: 'room' }, '拍下这个房间');
@@ -11950,6 +13697,8 @@
     $('outfit-modal').addEventListener('click', function (event) {
       if (event.target === $('outfit-modal')) closeOutfit();
     });
+    initPersonaBuilder();
+    initCookCustom();
     $('health-open').addEventListener('click', function () {
       closeFunctionMenu();
       openHealth();
@@ -11958,10 +13707,6 @@
     $('health-export').addEventListener('click', exportHealth);
     $('health-modal').addEventListener('click', function (event) {
       if (event.target === $('health-modal')) closeHealth();
-    });
-    $('activity-open').addEventListener('click', function () {
-      closeFunctionMenu();
-      openActivity();
     });
     $('activity-close').addEventListener('click', closeActivity);
     $('activity-refresh').addEventListener('click', function () {
@@ -12062,14 +13807,14 @@
     });
     $('shop-fav-filter').addEventListener('click', function () {
       state.shopOnlyFavorites = !state.shopOnlyFavorites;
-      saveSort('shop-favorites', state.shopOnlyFavorites ? '1' : '0');
+      saveSort('shop-only-favorites', state.shopOnlyFavorites ? '1' : '0');
       $('shop-fav-filter').classList.toggle('active', state.shopOnlyFavorites);
       renderShop(state.shopItems || []);
     });
     $('shop-modal').addEventListener('click', function (event) {
       if (event.target === $('shop-modal')) closeShop();
     });
-    $('wallet-toggle').addEventListener('click', openWallet);
+    $('wallet-toggle').addEventListener('click', function () { closeShop(); openWallet(); });
     $('wallet-close').addEventListener('click', closeWallet);
     $('wallet-export').addEventListener('click', exportWalletTransactions);
     $('wallet-modal').addEventListener('click', function (event) {
@@ -12117,10 +13862,26 @@
     });
     $('system-toggle').addEventListener('click', openSystem);
     $('system-close').addEventListener('click', closeSystem);
+    $('setup-toggle').addEventListener('click', openSetup);
+    $('setup-close').addEventListener('click', closeSetup);
+    $('companion-toggle').addEventListener('click', openCompanion);
+    $('scene-picker-toggle').addEventListener('click', function () {
+      var picker = $('scene-picker');
+      var open = picker.classList.toggle('collapsed') === false;
+      this.setAttribute('aria-expanded', open ? 'true' : 'false');
+      this.textContent = open ? '收起 ▴' : '看看别处 ▾';
+    });
+    $('companion-close').addEventListener('click', closeCompanion);
+    bindTomorrow();
+    $('companion-body').addEventListener('change', function (event) {
+      var box = event.target.closest('[data-companion]');
+      if (box) saveCompanion(box.getAttribute('data-companion'), box.checked);
+    });
     $('system-refresh').addEventListener('click', renderSystem);
     $('system-export').addEventListener('click', exportDiagnostics);
     $('system-reset-prefs').addEventListener('click', resetViewPreferences);
-    $('system-backup').addEventListener('click', backupAllData);
+    $('system-backup').addEventListener('click', function () { backupAllData(false); });
+    if ($('system-backup-safe')) $('system-backup-safe').addEventListener('click', function () { backupAllData(true); });
     $('system-restore').addEventListener('click', function () {
       $('backup-file').click();
     });
@@ -12129,6 +13890,18 @@
       $('backup-file').value = '';
     });
     $('system-body').addEventListener('click', function (event) {
+      var shortcut = event.target.closest('[data-system-click]');
+      if (shortcut) {
+        var targetId = shortcut.getAttribute('data-system-click');
+        $(targetId).click();
+        if (targetId === 'render-toggle' || targetId === 'anim-toggle') shortcut.textContent = $(targetId).textContent;
+        return;
+      }
+      var restore = event.target.closest('[data-auto-backup]');
+      if (restore) {
+        restoreAutoBackup(restore.getAttribute('data-auto-backup'), restore.getAttribute('data-auto-backup-label') || '');
+        return;
+      }
       var row = event.target.closest('[data-system-target]');
       if (!row) return;
       var target = $(row.getAttribute('data-system-target'));
@@ -12165,11 +13938,6 @@
         openDaySchedule();
         return;
       }
-      if (event.target.closest('[data-status-wallet]')) {
-        closeStatus();
-        openWallet();
-        return;
-      }
       if (event.target.closest('[data-status-reading]')) {
         closeStatus();
         openInventory('bookshelf-section');
@@ -12193,26 +13961,6 @@
       if (event.target.closest('[data-status-world]')) {
         closeStatus();
         openMemory();
-        return;
-      }
-      if (event.target.closest('[data-status-export]')) {
-        exportStatusTrend();
-        return;
-      }
-      var rangeButton = event.target.closest('[data-status-range]');
-      if (rangeButton) {
-        var pickedRange = Number(rangeButton.getAttribute('data-status-range'));
-        state.statusTrendRange = [7, 14, 30].indexOf(pickedRange) >= 0
-          ? pickedRange : 7;
-        saveSort('status-trend-range', String(state.statusTrendRange));
-        renderStatusModal();
-        return;
-      }
-      var metric = event.target.closest('[data-status-metric]');
-      if (metric) {
-        state.statusTrendMetric = metric.getAttribute('data-status-metric') || 'mood';
-        saveSort('status-trend-metric', state.statusTrendMetric);
-        renderStatusModal();
         return;
       }
       var quick = event.target.closest('[data-status-target]');
@@ -12246,12 +13994,6 @@
         event.preventDefault();
         closeStatus();
         openDaySchedule();
-        return;
-      }
-      if (event.target.closest('[data-status-wallet]')) {
-        event.preventDefault();
-        closeStatus();
-        openWallet();
         return;
       }
       if (event.target.closest('[data-status-reading]')) {
@@ -12327,6 +14069,35 @@
     });
     $('memory-toggle').addEventListener('click', openMemory);
     $('memory-close').addEventListener('click', closeMemory);
+    $('memory-body').addEventListener('click', function (event) {
+      var close = event.target.closest('[data-reminder-close]');
+      if (close) {
+        closeReminder(close.getAttribute('data-reminder-close'), close.getAttribute('data-reminder-umo'));
+        return;
+      }
+      var routine = event.target.closest('[data-routine-remove]');
+      if (routine) {
+        postReminder('routine/remove', { id: routine.getAttribute('data-routine-remove') });
+        return;
+      }
+      if (event.target.closest('#owner-memory-export')) { exportOwnerMemory(); return; }
+      if (event.target.closest('#owner-memory-forget')) { forgetOwnerMemory(); return; }
+      var person = event.target.closest('[data-person-remove]');
+      if (person) {
+        postReminder('people/remove', { key: person.getAttribute('data-person-remove') });
+        return;
+      }
+      var remove = event.target.closest('[data-profile-remove]');
+      if (remove) {
+        postReminder('profile/remove', { id: remove.getAttribute('data-profile-remove') });
+        return;
+      }
+      if (event.target.closest('#profile-add')) addProfile();
+      if (event.target.closest('#special-days-save')) saveSpecialDays();
+    });
+    $('memory-body').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && event.target && event.target.id === 'profile-add-input') addProfile();
+    });
     $('memory-modal').addEventListener('click', function (event) {
       if (event.target === $('memory-modal')) closeMemory();
     });
@@ -12449,15 +14220,22 @@
       if (!$('integration-modal').classList.contains('hidden')) closeIntegrations();
       if (!$('schedule-modal').classList.contains('hidden')) closeScheduleDetail();
       if (!$('wish-modal').classList.contains('hidden')) closeWishes();
+      if (!$('setup-modal').classList.contains('hidden')) closeSetup();
+      if (!$('companion-modal').classList.contains('hidden')) closeCompanion();
+      if (!$('tomorrow-modal').classList.contains('hidden')) closeTomorrow();
       if (!$('function-menu').classList.contains('hidden')) closeFunctionMenu();
       if (cameraMode) exitCameraMode();
     });
-    fetchHomeItems();
-    fetchWishes();
+    // 家具和灵感按角色区分，等第一次状态返回角色后由 fetchState 加载
     if (pageParams.get('items') === '1') toggleItemDrawer(true);
     fetchState();
+    maybeOpenSetup();
     setInterval(function () {
-      if (!document.hidden) fetchState();
+      if (document.hidden) return;
+      // An unanswered bridge request must not stop automatic refresh indefinitely.
+      if (stateRefreshStartedAt === null || Date.now() - stateRefreshStartedAt >= 30000) {
+        fetchState();
+      }
     }, 2000);
     setInterval(updateClock, 1000);
   }

@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from .base import (
+    ALCOHOL_WORDS,
     _activity_kind,
     _item_get,
     _minute,
@@ -25,7 +26,7 @@ def _late_caffeine(
     for state in furniture_states.values():
         if not isinstance(state, dict):
             continue
-        action = str(state.get("last_action") or "")
+        action = _furniture_drink_text(str(state.get("last_action") or ""))
         if any(
             word in action
             for word in ("热茶", "姜茶", "花草茶", "洋甘菊", "无咖啡因")
@@ -257,10 +258,13 @@ def _meal_start_in_window(
     plan: Any,
     window_start: int,
     window_end: int,
+    now_minute: int | None = None,
 ) -> int | None:
     for item in _timeline(plan):
         start = _minute(_item_get(item, "start"))
         if start < window_start or start >= window_end:
+            continue
+        if now_minute is not None and start > now_minute:
             continue
         state = str(_item_get(item, "state", "") or "")
         activity = str(_item_get(item, "activity", "") or "")
@@ -273,6 +277,7 @@ def _meal_time_irregular(
     history_plans: list[Any] | None,
     current_plan: Any,
     days: int = 7,
+    now_minute: int | None = None,
 ) -> bool:
     try:
         current_day = date.fromisoformat(_plan_day(current_plan)[:10])
@@ -292,10 +297,18 @@ def _meal_time_irregular(
         (11 * 60, 15 * 60, 90),
         (17 * 60, 21 * 60, 90),
     ):
+        # 今天还没到的饭点不算（now_minute 只作用于当天计划）
         starts = [
             start
             for plan in plans
-            if (start := _meal_start_in_window(plan, window_start, window_end))
+            if (
+                start := _meal_start_in_window(
+                    plan,
+                    window_start,
+                    window_end,
+                    now_minute if _plan_day(plan)[:10] == current_day.isoformat() else None,
+                )
+            )
             is not None
         ]
         if len(starts) >= 3 and max(starts) - min(starts) >= threshold:
@@ -596,17 +609,59 @@ def _hydration_at(plan: Any, now_minute: int) -> float:
             if summer:
                 drain *= 1.2
             hydration -= drain
+        tag = str(_item_get(item, "id", ""))
+        if tag.startswith("care-order-"):
+            continue
+        if tag.startswith(("care-tea-", "care-water-")):
+            hydration += (16 if tag.startswith("care-tea-") else 20) * min(duration, 5) / 5
+            continue
         if kind == "eat":
             hydration += 6.0
-        if any(word in activity for word in ("果汁", "牛奶", "喝水", "热水", "温水", "汤")):
+        drinking = _drinks_in(activity, kind)
+        if any(word in drinking for word in ("果汁", "牛奶", "喝水", "热水", "温水", "汤")):
             hydration += 20.0
-        elif any(word in activity for word in ("奶茶", "茶")):
+        elif any(word in drinking for word in ("奶茶", "茶")):
             hydration += 16.0
-        elif "咖啡" in activity:
+        elif "咖啡" in drinking:
             hydration += 10.0
-        if any(word in activity for word in ("啤酒", "白酒", "红酒", "酒")):
+        if any(word in activity for word in ALCOHOL_WORDS):
             hydration -= 12.0
     return hydration
+
+
+NOT_DRINKS = ("热水澡", "泡澡", "茶几", "茶具", "洗澡", "泡脚", "汤勺", "烧水壶")
+# 家具动作里带"水/茶/冰"但不是喝东西的：浇花、换鱼缸水、画水彩、放洗澡水、摆茶杯、翻冰箱
+FURNITURE_NOT_DRINKS = ("浇水", "接水", "灌水", "换水", "放水", "水凉", "水彩", "烧水", "茶杯", "冰箱")
+
+
+def _furniture_drink_text(action: str) -> str:
+    """家具 last_action 去掉不是"喝"的字眼后剩下的部分，用来判断喝水/喝茶/咖啡因。"""
+    text = action
+    for word in NOT_DRINKS + FURNITURE_NOT_DRINKS:
+        text = text.replace(word, "")
+    return text
+
+
+def _drinks_in(activity: str, kind: str) -> str:
+    """The part of an activity in which she actually drinks something ("" when she doesn't).
+
+    Cooking a soup is not drinking it — "做番茄豆腐汤" then "吃番茄豆腐汤" used to count the
+    soup twice and pinned her hydration at 100 every evening.
+    """
+    text = activity
+    for word in NOT_DRINKS:
+        text = text.replace(word, "")
+    # Shopping for a drink and waiting for delivery do not quench thirst.
+    if any(word in text for word in ("买", "超市", "采购", "下单", "外卖", "点一杯", "拿了一瓶", "放进冰箱")):
+        if not any(word in text for word in ("喝", "抿", "饮用", "尝了", "饮下")):
+            return ""
+    if "喝" in text or "饮" in text:
+        return text
+    if kind == "eat":
+        return text
+    if any(word in text for word in ("做", "煮", "熬", "炖", "炒", "备菜", "烧")):
+        return ""
+    return text if any(word in text for word in ("果汁", "牛奶", "奶茶", "咖啡", "茶", "温水", "热水")) else ""
 
 
 def _apply_hydration_effects(
@@ -631,11 +686,12 @@ def _apply_hydration_effects(
         age = (now - moment).total_seconds() / 60.0
         if age < 0 or age > 480:
             continue
-        if any(word in action for word in ("酒", "啤酒", "白酒", "红酒")):
+        drink = _furniture_drink_text(action)
+        if any(word in action for word in ALCOHOL_WORDS):
             hydration -= 12.0
-        elif any(word in action for word in ("水", "汤", "果汁", "牛奶")):
+        elif any(word in drink for word in ("水", "汤", "果汁", "牛奶")):
             hydration += 20.0
-        elif any(word in action for word in ("茶", "奶茶")):
+        elif any(word in drink for word in ("茶", "奶茶")):
             hydration += 16.0
         elif any(word in action for word in ("咖啡", "拿铁", "手冲")):
             hydration += 10.0

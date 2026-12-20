@@ -529,7 +529,7 @@
   function renderGarageRoom() {
     // Share the car's parked/out state with the 1F garage room (2D plan, close-up and 3D).
     var shared = (state.data && state.data.garage) || {}, sharedVehicle = shared.vehicle || {};
-    window.VirtualLifeGarage = {
+    window.SimLifeGarage = {
       mode: sharedVehicle.status === 'out' ? 'out' : 'parked|' + (sharedVehicle.plate || ''),
       plate: sharedVehicle.plate || '',
       vehicles: (shared.vehicles || []).map(function (item) {
@@ -554,7 +554,7 @@
     state.lastGarageStatus = isOut ? 'out' : 'parked';
     room.classList.toggle('is-out', isOut);
     if (isOut) {
-      var who = trip.driver === 'master' ? '主人开车' : '月月载你';
+      var who = trip.driver === 'master' ? '主人开车' : (herName() + '载你');
       status.textContent = '车不在 · ' + who + '去' +
         (trip.destination || '兜风') + ' · 预计 ' +
         garageTime(trip.eta) + ' 回来' +
@@ -623,6 +623,8 @@
       state.previewFloor || '',
       state.homeItems.length,
       placedSignature(),
+      window.SimLifeHomeArt ? SimLifeHomeArt.signature(state.homeItems) : '',
+      window.SimLifeHomeFinish ? SimLifeHomeFinish.signature(state.homeItems, state.homeSurfaces) : '',
       window.SceneStudio ? sceneEnvironment().signature : ''
     ].join('|');
   }
@@ -651,7 +653,11 @@
       state.indoorView ? 'indoor' : 'outdoor',
       state.homeItems.length,
       placedSignature(),
-      window.SceneStudio ? sceneEnvironment().signature : ''
+      window.SimLifeHomeArt ? SimLifeHomeArt.signature(state.homeItems) : '',
+      window.SimLifeHomeFinish ? SimLifeHomeFinish.signature(state.homeItems, state.homeSurfaces) : '',
+      window.SceneStudio ? sceneEnvironment().signature : '',
+      // 画面模式切换或 3D 脚本加载完成时要重画场景
+      (use3D() ? '3d' : '2d') + (lazy3d.worldReady ? '+world' : '')
     ].join('|');
   }
 

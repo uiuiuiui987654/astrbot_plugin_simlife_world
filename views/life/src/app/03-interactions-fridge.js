@@ -54,17 +54,67 @@
     }, thinking ? 60000 : 10000);
   }
 
+  function hideSpeech() {
+    clearTimeout(showSpeech._timer);
+    var bubble = $('speech-bubble');
+    if (bubble) {
+      bubble.classList.add('hidden');
+      bubble.classList.remove('thinking');
+    }
+  }
+
+  function addChatLine(kind, text) {
+    var log = $('talk-log');
+    var line = document.createElement('div');
+    line.className = 'chat-line ' + kind;
+    line.textContent = text;
+    log.appendChild(line);
+    while (log.childElementCount > 24) log.firstElementChild.remove();
+    log.scrollTop = log.scrollHeight;
+    return line;
+  }
+
+  function finishChat(text, failed) {
+    var scope = state.interaction;
+    var chat = scope.chat;
+    chat.pending.remove();
+    scope.chat = null;
+    $('talk-send').disabled = false;
+    if (failed) {
+      var line = addChatLine('notice', text);
+      var edit = document.createElement('button');
+      edit.type = 'button';
+      edit.textContent = '重新编辑';
+      edit.addEventListener('click', function () {
+        var input = $('talk-input');
+        if (input.value && input.value !== chat.text) {
+          showToast('输入框里还有草稿，请先处理草稿');
+          return;
+        }
+        input.value = chat.text;
+        input.focus();
+      });
+      line.appendChild(edit);
+      $('talk-log').scrollTop = $('talk-log').scrollHeight;
+    } else {
+      scope.previousChat = chat.id;
+      addChatLine('answer', text);
+    }
+  }
+
   function startInteraction(payload, label) {
+    // 返回 false 表示上一个互动还没结束、这次没有发出去；调用方据此决定是否显示「已互动」
     if (state.interaction.busy) {
       showToast('上一个互动还在等她回应');
-      return;
+      return false;
     }
-    state.interaction.busy = true;
+    var scope = state.interaction;
+    scope.busy = true;
     state.interaction.fromGift = false;
     state.interaction.affectionAction = payload && payload.affection_action
       ? String(payload.affection_action) : '';
     setInteractionReply('');
-    showSpeech('（' + (label || '她想了想') + '…）', true);
+    if (!scope.chat) showSpeech('（' + (label || '她想了想') + '…）', true);
     fetch('/api/interact', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -72,34 +122,54 @@
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
-        if (!data.ok) throw new Error(data.error || '请求失败');
-        pollInteraction(data.id, Date.now());
+        if (scope !== state.interaction) return;
+        if (!data.ok || !data.id) throw new Error(data.error || '请求失败');
+        if (scope.chat) scope.chat.id = data.id;
+        pollInteraction(data.id, Date.now(), scope);
       })
       .catch(function (error) {
+        if (scope !== state.interaction) return;
         state.interaction.busy = false;
-        showSpeech('（没连上插件：' + error.message + '）');
+        if (scope.chat) finishChat('发送失败：' + error.message, true);
+        else showSpeech('（没连上插件：' + error.message + '）');
       });
+    return true;
   }
 
-  function pollInteraction(id, startedAt) {
+  function pollInteraction(id, startedAt, scope) {
+    if (scope !== state.interaction) return;
+    function retry(delay) {
+      if (Date.now() - startedAt >= INTERACT_TIMEOUT_MS) {
+        scope.busy = false;
+        scope.fromGift = false;
+        scope.affectionAction = '';
+        hideSpeech();
+        if (scope.chat) finishChat('等待超时，消息可能已送达', true);
+        else setInteractionReply('等待回复超时，请稍后再试');
+        return;
+      }
+      setTimeout(function () { pollInteraction(id, startedAt, scope); }, delay);
+    }
     fetch('/api/interact?id=' + encodeURIComponent(id), { cache: 'no-store' })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (scope !== state.interaction) return;
         if (data.ok && data.response) {
           finishInteraction(data.response);
           return;
         }
-        if (Date.now() - startedAt > INTERACT_TIMEOUT_MS) {
-          state.interaction.busy = false;
-          state.interaction.fromGift = false;
-          showSpeech('（她没听见…… 插件可能没在运行）');
-          return;
-        }
-        setTimeout(function () { pollInteraction(id, startedAt); }, 1200);
+        retry(1200);
       })
       .catch(function () {
-        setTimeout(function () { pollInteraction(id, startedAt); }, 2000);
+        if (scope === state.interaction) retry(2000);
       });
+  }
+
+  function interactionReplyText(response) {
+    if (!response || response.ok === false) throw new Error((response && response.error) || '互动处理失败，请稍后重试');
+    var text = response.speech || response.reply || response.text;
+    if (typeof text !== 'string' || !text.trim()) throw new Error('没有收到有效回复，请重试');
+    return text.trim();
   }
 
   function finishInteraction(response) {
@@ -108,11 +178,26 @@
     var affectionAction = state.interaction.affectionAction || '';
     state.interaction.fromGift = false;
     state.interaction.affectionAction = '';
-    var speech = String((response && response.speech) || '').trim();
-    showSpeech(speech || '（她笑了笑）');
+    var speech;
+    try {
+      speech = interactionReplyText(response);
+    } catch (error) {
+      if (state.interaction.chat) {
+        finishChat(error.message, true);
+        return;
+      }
+      setInteractionReply('互动失败：' + error.message);
+      showToast(error.message);
+      return;
+    }
+    if (state.interaction.chat) {
+      finishChat(speech, false);
+      return;
+    }
+    showSpeech(speech);
     if (affectionAction) {
       if (response && response.rejected) {
-        showToast('还需要再亲近一点');
+        showToast(response.required ? '还需要再亲近一点' : '她现在不方便');
       } else {
         showAffectionFeedback(
           affectionAction, speech, Number(response && response.affection_points) || 0
@@ -120,7 +205,7 @@
       }
     }
     if (fromGift) {
-      showToast(speech ? ('月月：' + speech.slice(0, 80)) : '月月接过了你递过去的东西');
+      showToast(speech ? ((herName() + '：') + speech.slice(0, 80)) : (herName() + '接过了你递过去的东西'));
     }
     // 对话框里只保留「菜品 + 回复」，食材、做法、库存变化都不再展示。
     var parts = [];
@@ -162,8 +247,20 @@
     if (!input) return;
     var text = String(input.value || '').trim();
     if (!text) return;
+    // 上一条还在等回复时保留输入框里的文字，不要吞掉
+    var scope = state.interaction;
+    if (scope.busy) {
+      showToast('上一个互动还在等她回应');
+      return;
+    }
+    var payload = { kind: 'chat', text: text };
+    if (scope.previousChat) payload.previous_chat = scope.previousChat;
+    addChatLine('mine', text);
+    scope.chat = { text: text, pending: addChatLine('pending', herName() + '正在输入…') };
+    $('talk-send').disabled = true;
     input.value = '';
-    startInteraction({ kind: 'chat', text: text }, '她正在听');
+    input.focus();
+    startInteraction(payload);
   }
 
   function interactItemAction(item, action, button) {
@@ -178,7 +275,7 @@
         ? String(item.actions[0]) : '';
     }
     if (item.generic_prop) {
-      startInteraction({
+      var started = startInteraction({
         kind: 'chat',
         item_name: item.name || '家具',
         room: String(item.room || ''),
@@ -186,7 +283,7 @@
           (item.name || '家具') + '旁边，想' + (chosen || '看看') +
           '，你在干嘛？'
       }, '她抬起头');
-      if (button) button.textContent = '已互动';
+      if (button && started) button.textContent = '已互动';
       return;
     }
     if (item.placed) {
@@ -196,7 +293,7 @@
         closeItem();
         return;
       }
-      startInteraction({
+      var started = startInteraction({
         kind: 'chat',
         item_id: item.id,
         item_name: item.name || '物品',
@@ -205,13 +302,13 @@
         text: '我在' + String(item.room || '') + '的' +
           (item.name || '这里') + '，你在干嘛？'
       }, '她看过来');
-      if (button) button.textContent = '已互动';
+      if (button && started) button.textContent = '已互动';
       return;
     }
     var isDish = String(item.id) === 'dining_table' ||
       String(item.name || '').indexOf('餐桌') >= 0;
     if (isDish) {
-      startInteraction({
+      var started = startInteraction({
         kind: 'chat',
         item_id: item.id,
         item_name: item.name || '',
@@ -221,7 +318,7 @@
           '边，想' + (chosen || '坐下待一会儿') + '，你在干嘛？'
       }, '她抬起头');
     } else {
-      startInteraction({
+      var started = startInteraction({
         kind: 'chat',
         item_id: item.id,
         item_name: item.name || '',
@@ -231,7 +328,7 @@
           '，想' + (chosen || '待一会儿') + '，你在干嘛？'
       }, '她抬起头');
     }
-    if (button) button.textContent = '已互动';
+    if (button && started) button.textContent = '已互动';
   }
 
   function sendItemWish(item, action, button) {
@@ -250,7 +347,7 @@
       }
       // 摆出来的物品不再走「愿望/实现」接口，直接和角色互动。
       var placedRoom = String(item.room || '');
-      startInteraction({
+      var started = startInteraction({
         kind: 'chat',
         item_id: item.id,
         item_name: item.name || '物品',
@@ -258,7 +355,7 @@
         action: placedAction,
         text: '我在' + placedRoom + '的' + (item.name || '这里') + '，你在干嘛？'
       }, '她看过来');
-      if (button) button.textContent = '已互动';
+      if (button && started) button.textContent = '已互动';
       return;
     }
     var selectedAction = action || (Array.isArray(item.actions) ? item.actions[0] : '') || '';
@@ -269,10 +366,10 @@
     return fetch('/api/item_wish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      // 不带 date：由后端按插件时区取今天，浏览器在别的时区时也不会被当成「过去的安排」
       body: JSON.stringify({
         item_id: item.id,
-        action: selectedAction,
-        date: todayString()
+        action: selectedAction
       })
     })
       .then(function (response) { return response.json(); })
@@ -330,7 +427,7 @@
         csvCell(item.unit || '')
       ].join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
@@ -514,6 +611,7 @@
     if (!drawer) return;
     var shouldShow = typeof show === 'boolean' ? show : drawer.classList.contains('hidden');
     drawer.classList.toggle('hidden', !shouldShow);
+    drawer.classList.toggle('furniture-catalog', !state.decorMode);
     if (shouldShow) {
       var search = $('item-search');
       if (search) search.value = state.itemQuery || '';

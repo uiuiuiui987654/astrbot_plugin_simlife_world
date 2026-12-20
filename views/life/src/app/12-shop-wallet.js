@@ -102,7 +102,7 @@
             : '') +
           '</div>';
         html += '<div class="wallet-give">' +
-          '<label>直接给月月钱</label>' +
+          ('<label>直接给' + herName() + '钱</label>') +
           '<div class="wallet-give-row">' +
           '<input id="wallet-give-amount" type="number" min="1" max="100000" ' +
           'step="1" placeholder="金额">' +
@@ -121,7 +121,8 @@
           }).length
         };
         html += '<div class="wallet-tools">' +
-          '<input id="wallet-search" type="search" placeholder="搜索流水...">' +
+          '<input id="wallet-search" type="search" placeholder="搜索流水..." value="' +
+          escapeHtml(state.walletQuery || '') + '">' +
           '<div class="wallet-filters">' + [
             ['all', '全部'], ['income', '收入'], ['expense', '支出']
           ].map(function (item) {
@@ -257,7 +258,7 @@
         csvCell(tx.reason || '')
       ].join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var filtered = Boolean(query) || (state.walletFilter || 'all') !== 'all';
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
@@ -338,7 +339,7 @@
     var button = $('wallet-give');
     var amount = input ? Number(input.value) : 0;
     if (!amount || amount <= 0) {
-      showToast('先填写要给月月的金额');
+      showToast(('先填写要给' + herName() + '的金额'));
       if (input) input.focus();
       return;
     }
@@ -361,7 +362,7 @@
       .then(function (response) { return response.json(); })
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '给钱失败');
-        showToast('已给月月 ' + data.amount + ' 元');
+        showToast(('已给' + herName() + ' ') + data.amount + ' 元');
         renderWallet();
         fetchState();
       })

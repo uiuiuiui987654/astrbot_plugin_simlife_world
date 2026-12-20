@@ -29,36 +29,21 @@ def build(
         for entry in diary.list_entries(data_dir, persona, limit=80)
         if start <= str(entry.get("date") or "") <= end
     ]
-    snapshot = money.snapshot(data_dir, persona, limit=60)
-    transactions = [
-        item
-        for item in snapshot.get("transactions") or []
-        if start <= _day(item.get("at")) <= end
-    ]
-    income = round(
-        sum(
-            float(item.get("amount") or 0)
-            for item in transactions
-            if float(item.get("amount") or 0) > 0
-        ),
-        2,
-    )
-    expense = round(
-        sum(
-            -float(item.get("amount") or 0)
-            for item in transactions
-            if float(item.get("amount") or 0) < 0
-        ),
-        2,
-    )
+    snapshot = money.snapshot(data_dir, persona, limit=1)
+    # 流水只留最近 MAX_TRANSACTIONS 条；收支按不裁剪的每日合计算，月报 / 年报才完整
+    totals = money.totals_between(data_dir, persona, start, end)
+    money_from = totals["since"]
+    income = totals["income"]
+    expense = totals["expense"]
     work_minutes = 0
     for entry in entries:
         summary = str(entry.get("summary") or "")
         for value in re.findall(r"工作\s*(\d+)\s*分钟", summary):
             work_minutes += int(value)
+    # snapshot() 只带最近 10 件物品；月报 / 年报要看完整列表
     purchases = [
         item
-        for item in snapshot.get("possessions") or []
+        for item in money.possessions(data_dir, persona)
         if start <= _day(item.get("at")) <= end
     ]
     category_labels = {
@@ -70,27 +55,18 @@ def build(
         "wish": "愿望",
         "spend": "消费",
     }
-    income_categories: dict[str, float] = {}
-    expense_categories: dict[str, float] = {}
-    for item in transactions:
-        kind = str(item.get("kind") or "other")
-        label = category_labels.get(kind, "其他")
-        amount = float(item.get("amount") or 0)
-        if amount >= 0:
-            income_categories[label] = round(
-                income_categories.get(label, 0.0) + amount, 2
-            )
-        else:
-            expense_categories[label] = round(
-                expense_categories.get(label, 0.0) - amount, 2
-            )
+    def by_label(kinds: dict[str, Any]) -> dict[str, float]:
+        result: dict[str, float] = {}
+        for kind, amount in kinds.items():
+            label = category_labels.get(kind, "其他")
+            result[label] = round(result.get(label, 0.0) + float(amount or 0), 2)
+        return result
+
+    income_categories = by_label(totals["income_by_kind"])
+    expense_categories = by_label(totals["expense_by_kind"])
     relation = affection.snapshot(data_dir, persona, now=moment)
-    affection_events = [
-        event
-        for event in relation.get("events") or []
-        if start <= _day(event.get("at")) <= end
-    ]
-    gained = sum(int(event.get("points") or 0) for event in affection_events)
+    # snapshot() 只带最近 20 条事件；按每天的净变化算整段时间
+    gained = affection.gained_between(data_dir, persona, start, end)
     moods = mood_history.between(data_dir, persona, start, end)
 
     def average(key: str) -> float:
@@ -128,6 +104,7 @@ def build(
         "income": income,
         "expense": expense,
         "net": round(income - expense, 2),
+        "money_from": money_from,
         "average_expense": round(expense / max(1, span), 2),
         "work_minutes": work_minutes,
         "diary_count": len(entries),
@@ -168,10 +145,12 @@ def format_report(report: dict[str, Any]) -> str:
         if days >= 28
         else "生活周报"
     )
+    money_from = str(report.get("money_from") or "")
     lines = [
         f"{title} · {report.get('start')} 至 {report.get('end')}",
         (
-            f"收支：收入 {money_text(report.get('income'))} 元，"
+            f"收支{f'（只含 {money_from} 起的记录）' if money_from else ''}："
+            f"收入 {money_text(report.get('income'))} 元，"
             f"支出 {money_text(report.get('expense'))} 元，"
             f"余额 {money_text(report.get('balance'))} 元。"
         ),
@@ -208,7 +187,7 @@ def format_report(report: dict[str, Any]) -> str:
     lines.append(
         f"关系：{report.get('affection_level')} "
         f"{report.get('affection_score')} / 1000，"
-        f"本期 +{report.get('affection_gained')}。"
+        f"本期 {int(report.get('affection_gained') or 0):+d}。"
     )
     purchases = report.get("purchases") or []
     if purchases:

@@ -1,8 +1,8 @@
 (function () {
   'use strict';
 
-  window.__VIRTUAL_LIFE_UI_VERSION = '20261110-perf1';
-  console.log('[VirtualLife UI] ' + window.__VIRTUAL_LIFE_UI_VERSION);
+  window.__SIMLIFE_UI_VERSION = '20261220-home2';
+  console.log('[模拟人生 面板] ' + window.__SIMLIFE_UI_VERSION);
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -59,16 +59,6 @@
       'all'
     ),
     systemData: null,
-    statusTrendMetric: storedSort(
-      'status-trend-metric',
-      ['mood', 'energy', 'satiety'],
-      'mood'
-    ),
-    statusTrendRange: Number(storedSort(
-      'status-trend-range',
-      ['7', '14', '30'],
-      '7'
-    )),
     statusActivityHtml: '',
     statusActivityLoaded: false,
     statusActivityAt: 0,
@@ -148,8 +138,9 @@
       ['default', 'name', 'price_asc', 'price_desc'],
       'default'
     ),
+    // 只看收藏的开关单独存一个键；'vl-shop-favorites' 存的是收藏列表本身
     shopOnlyFavorites: storedSort(
-      'shop-favorites',
+      'shop-only-favorites',
       ['0', '1'],
       '0'
     ) === '1',
@@ -166,7 +157,48 @@
     weeklyChartTheme: storedSort('weekly-theme', ['dark', 'warm', 'light'], 'dark'),
     deliveryMap: null
   };
-  var renderState = { home: '', scene: '', picker: '', next: '', timeline: '' };
+
+  // Her name in buttons and toasts: from the plugin setting / persona ("你叫小雨"), else "她".
+  // Static texts in index.html are written with the developer's character name and swapped here.
+  var HER_NAME_IN_PAGE = '月月';
+  var herNameSlots = null;
+  var herNameShown = HER_NAME_IN_PAGE;
+
+  function herName() {
+    // it also goes into HTML strings (aria-label…): keep markup characters out
+    var name = String((state.data && state.data.her_name) || '').replace(/[<>"'&]/g, '').trim();
+    return name || '她';
+  }
+
+  function applyHerName() {
+    var name = herName();
+    if (!herNameSlots) {
+      herNameSlots = [];
+      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      var node;
+      while ((node = walker.nextNode())) {
+        if (node.nodeValue.indexOf(HER_NAME_IN_PAGE) !== -1) {
+          herNameSlots.push({ node: node, attr: null, template: node.nodeValue });
+        }
+      }
+      ['placeholder', 'aria-label', 'title'].forEach(function (attr) {
+        document.querySelectorAll('[' + attr + '*="' + HER_NAME_IN_PAGE + '"]').forEach(function (element) {
+          herNameSlots.push({ node: element, attr: attr, template: element.getAttribute(attr) });
+        });
+      });
+    }
+    if (name === herNameShown) return;
+    var before = herNameShown;
+    herNameSlots.forEach(function (slot) {
+      var current = slot.attr ? slot.node.getAttribute(slot.attr) : slot.node.nodeValue;
+      // leave a text alone once a script has written something else into it
+      if (current !== slot.template.split(HER_NAME_IN_PAGE).join(before)) return;
+      var next = slot.template.split(HER_NAME_IN_PAGE).join(name);
+      if (slot.attr) slot.node.setAttribute(slot.attr, next);
+      else slot.node.nodeValue = next;
+    });
+    herNameShown = name;
+  }  var renderState = { home: '', scene: '', picker: '', next: '', timeline: '' };
 
   var SCENES = [
     { key: 'cafe', label: '咖啡馆' },
@@ -309,6 +341,11 @@
   };
 
   function itemIconSvg(item) {
+    // Keep personal drawings, user-specified finishes and purchased goods intact.
+    if (window.HomeMiniatures && item && !item.art && !item.possession_id && !(item.finish && item.finish.pattern)) {
+      var miniature = HomeMiniatures.draw(item.id, item.finish);
+      if (miniature) return miniature;
+    }
     if (window.ItemArtwork) return ItemArtwork.draw(item);
     var id = item && item.id ? String(item.id) : '';
     var aliases = {clothes_rail:'wardrobe',kitchen_sink:'washing_machine',vanity_counter:'washing_machine',kitchen_north:'oven',piano_bench:'keyboard',weights_rack:'yoga_mat',art_workbench:'notebook',popcorn_console:'coffee_machine',hall_shelf:'shoe_cabinet',nightstand:'wardrobe',record_console:'tv',aquarium_console:'tv',media_console:'tv',bath_ledge:'bathtub',kitchen_right:'oven',kitchen_chair:'dining_table',dining_chair_l1:'dining_table',dining_chair_l2:'dining_table',dining_chair_r1:'dining_table',dining_chair_r2:'dining_table',desk_chair:'desk',art_chair:'desk',piano:'keyboard',aquarium:'tv',rice_cooker:'pour_over',dishwasher:'oven',dining_room_table:'dining_table',sideboard:'shoe_cabinet',treadmill:'yoga_mat',dumbbells:'yoga_mat',fitness_mirror:'vanity_mirror',art_easel:'notebook',paint_cart:'sewing_kit',digital_tablet:'monitor',cinema_screen:'projector',cinema_sofa:'sofa',popcorn_machine:'coffee_machine',dressing_mirror:'vanity_mirror',accessory_cabinet:'wardrobe',terrace_swing:'balcony_chair',flower_bed:'plants',bbq_grill:'oven',stairs:'stairs',stair_flight:'stairs',storage_bench:'shoe_cabinet'};

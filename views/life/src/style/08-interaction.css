@@ -33,6 +33,59 @@
   background: rgba(24, 19, 19, 0.97);
 }
 
+#talk-log {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 20px 0;
+  max-height: min(32vh, 260px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#talk-log:empty, #talk-panel[hidden], #talk-open[hidden] { display: none; }
+.chat-line {
+  align-self: flex-start;
+  max-width: 88%;
+  padding: 9px 13px;
+  border-radius: 15px 15px 15px 4px;
+  background: #eef2e6;
+  color: #364e39;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.chat-line.mine {
+  align-self: flex-end;
+  border-radius: 15px 15px 4px;
+  color: #fff;
+  background: #57734e;
+}
+.chat-line.pending, .chat-line.notice {
+  padding: 2px;
+  font-size: 13px;
+  color: #64745e;
+  background: transparent;
+}
+.chat-line.notice { color: #954729; }
+.chat-line.notice button {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  margin-left: 6px;
+  cursor: pointer;
+}
+#talk-panel #talk-send { width: auto; padding: 0 14px; white-space: nowrap; }
+#talk-panel #talk-send:disabled { opacity: .55; cursor: wait; }
+#talk-panel .talk-box:focus-within { outline: 2px solid #8da67b; outline-offset: 2px; }
+#talk-panel #talk-input { outline: none; box-shadow: none; }
+#camera-toggle { margin-left: auto; }
+@media (max-width: 760px) {
+  #talk-panel #talk-input { font-size: 16px; }
+}
+
 .talk-box {
   display: flex;
   gap: 6px;
@@ -47,7 +100,7 @@
   border: 1px solid var(--border);
   background: var(--panel-2);
   color: var(--text);
-  font-size: 12px;
+  font-size: 13.5px;
   font-family: var(--font);
 }
 
@@ -67,8 +120,8 @@
   border-radius: 9px;
   border: 1px solid rgba(240, 184, 110, 0.2);
   background: rgba(240, 184, 110, 0.08);
-  color: #f0d8b8;
-  font-size: 12px;
+  color: #916c3b;
+  font-size: 13.5px;
   line-height: 1.55;
   white-space: pre-wrap;
 }
@@ -90,12 +143,12 @@
   gap: 8px;
   margin-bottom: 8px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 13.5px;
 }
 
 .interact-head small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12.5px;
 }
 
 .interact-btn {
@@ -106,7 +159,7 @@
   background: linear-gradient(180deg, rgba(240, 184, 110, 0.22), rgba(240, 184, 110, 0.08));
   color: var(--accent-2);
   font-family: var(--font);
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s ease, transform 0.15s ease;

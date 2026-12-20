@@ -2,7 +2,7 @@
 (function(){
   'use strict';
   var views=new Map(),drag=null,suppressClick=false;
-  function state(room){var key=room.dataset.room;if(!views.has(key))views.set(key,{zoom:1.6,x:0,y:0,focused:false});return views.get(key);}
+  function state(room){var key=room.dataset.room;if(!views.has(key))views.set(key,{zoom:1.2,x:0,y:0,focused:false});return views.get(key);}
   function paint(room){
     var s=state(room),xLimit=room.clientWidth*(s.zoom-1)/2,yLimit=room.clientHeight*(s.zoom-1)/2;
     // Start with the character in view even when a room's anchor is off-center.

@@ -137,6 +137,10 @@ class _SessionLockManager:
 
 
 class MessageChain(list):
+    def __init__(self, chain=None, **_kwargs):
+        super().__init__(chain or [])
+        self.chain = self
+
     def message(self, text):
         self.append(Plain(text))
         return self
@@ -161,6 +165,10 @@ class Image(_Component):
     def fromURL(cls, url):
         return cls(url=url)
 
+    @classmethod
+    def fromBase64(cls, data):
+        return cls(base64=data)
+
 
 class Record(_Component):
     pass
@@ -175,6 +183,11 @@ class TextPart(Dummy):
         super().__init__(*args, **kwargs)
         self.type = "text"
         self.text = text
+
+    def mark_as_temp(self):
+        # like the real ContentPart: flag it and return the same part (not a blank Dummy)
+        self._no_save = True
+        return self
 
     def model_dump(self):
         return {"type": self.type, "text": self.text}

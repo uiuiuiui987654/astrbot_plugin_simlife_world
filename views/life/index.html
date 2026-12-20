@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>模拟人生_世界 · 日常之间</title>
-  <link rel="stylesheet" href="./style.css?v=20261110-split1">
-  <link rel="stylesheet" href="assets/scene-studio.css?v=20261105-1">
+  <link rel="stylesheet" href="./style.css?v=20261220-home2">
+  <link rel="stylesheet" href="assets/scene-studio.css?v=20261112-type1">
 <script src="/api/plugin/page/bridge-sdk.js"></script>
-  <script src="./transport.js?v=20261107-char32"></script>
-  <link rel="stylesheet" href="assets/life-polish.css?v=20261105-fridge2">
+  <script src="./transport.js?v=20261120-switch1"></script>
+  <link rel="stylesheet" href="assets/life-polish.css?v=20261112-type1">
   <link rel="stylesheet" href="assets/vehicle-art.css?v=20261108-garageroom">
-  <link rel="stylesheet" href="assets/ui-refinement.css?v=20261105-ui2">
-  <link rel="stylesheet" href="assets/bedroom-3d.css?v=20261107-garage1">
+  <link rel="stylesheet" href="assets/ui-refinement.css?v=20261220-home2">
+  <link rel="stylesheet" href="assets/bedroom-3d.css?v=20261112-type1">
 </head>
 <body>
   <div class="app" id="app">
@@ -22,7 +22,7 @@
         </div>
         <div>
           <div class="name-row">
-            <span class="brand-kicker">VIRTUAL LIFE · 日常之间</span><h1 id="persona">模拟人生_世界</h1>
+            <span class="brand-kicker">SIMLIFE WORLD · 日常之间</span><h1 id="persona">模拟人生_世界</h1>
             <button type="button" id="persona-cycle" class="mini-btn hidden">切换</button>
           </div>
           <div class="meta" id="meta">正在读取模拟人生_世界数据...</div>
@@ -45,18 +45,23 @@
           <div class="pill amber hidden" id="sleep-pill">主人在睡</div>
           <div class="pill" id="money-pill">💰 --</div>
           <div class="pill affection" id="affection-pill">💗 --</div>
-          <div class="need-pills" id="need-pills"></div>
           <button type="button" class="ghost-btn" id="anim-toggle">动画：开</button>
           <button type="button" class="ghost-btn" id="render-toggle">画面：自动</button>
-          <button type="button" class="ghost-btn" id="camera-toggle">📷 拍照</button>
+          <button type="button" id="trips-open">旅行</button>
+          <button type="button" id="health-open">健康</button>
           <button type="button" class="ghost-btn" id="inventory-toggle">🎒 物品</button>
           <button type="button" class="ghost-btn" id="shop-toggle">🛍️ 商店</button>
-          <button type="button" class="ghost-btn" id="wallet-toggle">💰 钱包</button>
           <button type="button" class="ghost-btn" id="garage-toggle">🚗 车库</button>
           <button type="button" class="ghost-btn" id="diary-toggle">📔 日记</button>
           <button type="button" class="ghost-btn" id="memory-toggle">🧠 记忆</button>
-          <button type="button" class="ghost-btn" id="weekly-toggle">📊 周报</button>
+          <button type="button" id="weekly-toggle">周报</button>
           <button type="button" class="ghost-btn" id="system-toggle">⚙️ 系统</button>
+          <button type="button" class="ghost-btn" id="setup-toggle">🧭 使用向导</button>
+          <button type="button" class="ghost-btn" id="companion-toggle">💗 陪伴设置</button>
+          <button type="button" class="ghost-btn" id="tomorrow-toggle">🌤️ 日程控制台</button>
+          <!-- reached from elsewhere now: the header's "now" line, and the system page -->
+          <button type="button" class="ghost-btn" id="day-schedule-toggle">🗓️ 今日日程</button>
+          <button type="button" class="ghost-btn" id="integrations-open">🔗 插件联动</button>
         </div>
         <div class="pending-actions hidden" id="pending-actions"></div>
       </div>
@@ -67,7 +72,7 @@
         <div class="shop-head">
           <div>
             <h3 id="status-title">完整状态</h3>
-            <small id="status-sub">她现在的精力、心情、钱和关系</small>
+            <small id="status-sub">她现在的感受和接下来的安排</small>
           </div>
           <button type="button" class="mini-btn" id="status-close" aria-label="关闭状态面板" title="关闭状态面板">×</button>
         </div>
@@ -117,6 +122,51 @@
       </div>
     </div>
 
+    <div class="shop-modal hidden" id="persona-modal" role="dialog" aria-modal="true" aria-labelledby="persona-title">
+      <div class="shop-panel persona-panel">
+        <div class="shop-head">
+          <div>
+            <h3 id="persona-title">生成人格</h3>
+            <small>写下你想要的样子，生成一份和这个插件配合好的人格设定</small>
+          </div>
+          <button type="button" class="mini-btn" id="persona-close" aria-label="关闭生成人格" title="关闭生成人格">×</button>
+        </div>
+        <div class="persona-body">
+          <form class="persona-form" id="persona-form" autocomplete="off">
+            <details class="persona-existing wide" id="persona-existing">
+              <summary>改写现有人格（可选）</summary>
+              <textarea name="existing" rows="6" maxlength="40000" placeholder="把现有人格整段贴进来，或点「读取当前人格」。会保留她的性格、说话方式和对人的态度，改成和这个插件配合好的格式；下面各项就成了补充要求，可以不填。"></textarea>
+              <button type="button" class="mini-btn" id="persona-load-current">读取当前人格</button>
+              <div class="persona-mode" role="radiogroup" aria-label="改写方式">
+                <label><input type="radio" name="mode" value="keep" checked> 保留原文：只删掉和插件冲突的句子，再补上插件需要的规则</label>
+                <label><input type="radio" name="mode" value="restructure"> 重新写成标准格式（可能丢掉一些细节）</label>
+              </div>
+            </details>            <label>名字<input name="name" maxlength="12" placeholder="例如：小雨" required></label>
+            <label>怎么称呼主人<input name="owner_title" maxlength="8" placeholder="例如：主人、老大、哥哥"></label>
+            <label class="wide">性格<textarea name="personality" rows="2" maxlength="300" placeholder="例如：嘴硬心软，爱吐槽，怕麻烦但很护短"></textarea></label>
+            <label class="wide">说话方式<textarea name="speech" rows="2" maxlength="300" placeholder="例如：短句，爱用反问，不撒娇，偶尔冒一句方言"></textarea></label>
+            <label class="wide">对主人<textarea name="to_owner" rows="2" maxlength="300" placeholder="例如：嘴上嫌弃，事情一定认真办；会记得他的作息"></textarea></label>
+            <label class="wide">对群里其他人<textarea name="to_outsiders" rows="2" maxlength="300" placeholder="例如：冷淡，爱答不理；有人挑衅就毒舌回去"></textarea></label>
+            <label class="wide">外形和穿着偏好<textarea name="looks" rows="2" maxlength="300" placeholder="例如：黑色短发，琥珀色眼睛，喜欢宽松卫衣"></textarea></label>
+            <label class="wide">其他要求<textarea name="extra" rows="2" maxlength="500" placeholder="例如：喜欢画画和猫，不喜欢别人叫她宝宝"></textarea></label>
+          </form>
+          <div class="persona-actions">
+            <button type="button" class="mini-btn primary" id="persona-generate">生成</button>
+            <span class="persona-status" id="persona-status" role="status"></span>
+          </div>
+          <div class="persona-result hidden" id="persona-result-box">
+            <textarea id="persona-result" rows="14" aria-label="生成的人格，可以直接修改"></textarea>
+            <div class="persona-removed hidden" id="persona-removed"></div>
+            <div class="persona-actions">
+              <button type="button" class="mini-btn" id="persona-copy">复制</button>
+              <label class="persona-save-id">人格 ID<input id="persona-id" maxlength="40"></label>
+              <button type="button" class="mini-btn" id="persona-save">存为 AstrBot 新人格</button>
+            </div>
+            <small class="persona-hint">存成新人格后，到 AstrBot 的人格设置或对话里切换过去才会生效；不会覆盖已有的人格。</small>
+          </div>
+        </div>
+      </div>
+    </div>
     <div class="shop-modal hidden" id="health-modal" role="dialog" aria-modal="true" aria-labelledby="health-title">
       <div class="shop-panel health-panel">
         <div class="shop-head">
@@ -153,54 +203,31 @@
         <button type="button" class="mini-btn" id="function-close" aria-label="关闭功能菜单" title="关闭功能菜单">×</button>
       </div>
       <div class="function-group">
-        <h4>日常</h4>
+        <h4>陪伴</h4>
         <div class="function-grid">
-          <button type="button" data-menu-target="camera-toggle">📷 拍照</button>
-          <button type="button" data-menu-target="inventory-toggle">🎒 物品</button>
-          <button type="button" data-menu-target="shop-toggle">🛍️ 商店</button>
-          <button type="button" data-menu-target="wallet-toggle">💰 钱包</button>
-          <button type="button" data-menu-target="garage-toggle">🚗 车库</button>
-          <button type="button" data-menu-target="items-toggle">🛋️ 家具</button>
-          <button type="button" data-menu-target="fridge-toggle">🧊 冰箱</button>
+          <button type="button" id="talk-open"><span data-miniature="chat" aria-hidden="true"></span>聊天</button>
+          <button type="button" data-menu-target="companion-toggle"><span data-miniature="companion" aria-hidden="true"></span>陪伴设置</button>
+          <button type="button" data-menu-target="diary-toggle"><span data-miniature="bedtime_book" aria-hidden="true"></span>日记</button>
+          <button type="button" data-menu-target="memory-toggle"><span data-miniature="memories" aria-hidden="true"></span>记忆</button>
         </div>
       </div>
       <div class="function-group">
-        <h4>记录</h4>
+        <h4>生活</h4>
         <div class="function-grid">
-          <button type="button" data-menu-target="diary-toggle">📔 日记</button>
-          <button type="button" data-menu-target="memory-toggle">🧠 记忆</button>
-          <button type="button" data-menu-target="weekly-toggle">📊 周报</button>
-          <button type="button" id="trips-open">✈️ 旅行</button>
-          <button type="button" id="outfit-open">👗 穿搭</button>
-          <button type="button" id="health-open">❤️ 健康</button>
-          <button type="button" id="activity-open">🌱 动态</button>
-          <button type="button" data-menu-target="system-toggle">⚙️ 系统</button>
-        </div>
-      </div>
-      <div class="function-group">
-        <h4>互动</h4>
-        <div class="function-grid">
-          <button type="button" data-menu-target="affection-pill">💗 关系</button>
-          <button type="button" id="day-schedule-toggle">🗓️ 今日日程</button>
-          <button type="button" data-menu-target="anim-toggle">🎞️ 动画</button>
-          <button type="button" data-menu-target="render-toggle">🧊 画面 3D/2D</button>
-        </div>
-      </div>
-      <div class="function-group">
-        <h4>联动</h4>
-        <div class="function-grid">
-          <button type="button" id="integrations-open">🔗 插件联动</button>
+          <button type="button" data-menu-target="inventory-toggle"><span data-miniature="bag" aria-hidden="true"></span>物品</button>
+          <button type="button" data-menu-target="shop-toggle"><span data-miniature="shop" aria-hidden="true"></span>商店</button>
+          <button type="button" data-menu-target="items-toggle"><span data-miniature="sofa" aria-hidden="true"></span>家具</button>
+          <button type="button" data-menu-target="fridge-toggle"><span data-miniature="fridge" aria-hidden="true"></span>冰箱</button>
+          <button type="button" data-menu-target="tomorrow-toggle"><span data-miniature="calendar" aria-hidden="true"></span>日程</button>
+          <button type="button" data-menu-target="system-toggle"><span data-miniature="settings" aria-hidden="true"></span>系统</button>
         </div>
       </div>
     </div>
 
-<nav class="life-shortcuts" aria-label="日常快捷功能">
-<button type="button" data-menu-target="items-toggle"><span class="shortcut-icon" data-life-icon="sofa"></span><span>家具<small>布置与互动</small></span></button>
-<button type="button" data-menu-target="fridge-toggle"><span class="shortcut-icon" data-life-icon="fridge"></span><span>厨房<small>今天吃什么</small></span></button>
-<button type="button" data-menu-target="inventory-toggle"><span class="shortcut-icon" data-life-icon="book"></span><span>我的物品<small>收藏日常</small></span></button>
-<button type="button" data-menu-target="shop-toggle"><span class="shortcut-icon" data-life-icon="plants"></span><span>生活商店<small>发现新喜欢</small></span></button>
-<button type="button" data-menu-target="diary-toggle"><span class="shortcut-icon" data-life-icon="camera"></span><span>生活记录<small>留住小瞬间</small></span></button>
-</nav>
+    <div class="upgrade-notice" id="upgrade-notice" hidden>
+      <div class="upgrade-notice-text" id="upgrade-notice-text"></div>
+      <button type="button" id="upgrade-notice-close" aria-label="知道了">知道了</button>
+    </div>
     <main class="layout">
       <section class="card home-card">
         <div class="card-head">
@@ -241,6 +268,7 @@
             </div>
             <p class="item-desc" id="item-desc"></p>
             <div class="item-state hidden" id="item-state"></div>
+            <div class="item-away hidden" id="item-away" role="status"></div>
             <div class="cook-box hidden" id="cook-box">
               <div class="cook-box-head">
                 <span>今天你下厨</span>
@@ -285,20 +313,20 @@
           <div class="item-drawer hidden" id="item-drawer">
             <div class="drawer-head">
               <div>
-                <h3>可互动物品</h3>
+                <h3>家中物件</h3>
                 <p id="item-count">正在加载...</p>
               </div>
               <button type="button" class="mini-btn" id="drawer-close" aria-label="关闭物品抽屉" title="关闭物品抽屉">×</button>
             </div>
             <div class="drawer-body">
               <div class="drawer-search">
-                <input id="item-search" type="search" placeholder="搜索家具...">
+                <input id="item-search" type="search" placeholder="搜索家具或房间">
               </div>
               <div id="item-groups"></div>
             </div>
             <div class="drawer-foot">
               <span id="wish-count" role="button" tabindex="0" title="查看今日灵感">今日灵感 0</span>
-              <span>点物品查看可做的事</span>
+              <span>点选物件查看互动</span>
             </div>
           </div>
         </div>
@@ -360,6 +388,7 @@
         <section class="card now-card">
           <div class="card-head">
             <div><span class="section-kicker">LIVING MOMENT</span><h2>此刻，与她</h2></div>
+            <button type="button" class="mini-btn" id="camera-toggle">📷 拍照</button>
             <span class="status-dot" id="now-dot"></span>
           </div>
           <div class="scene-stage" id="scene-stage"></div>
@@ -376,14 +405,17 @@
             </div>
             <div class="next-line" id="next-line"></div>
           </div>
-          <div class="talk-box" id="talk-box">
-            <input id="talk-input" type="text" maxlength="90" autocomplete="off" placeholder="跟她说句话，回车发送…">
-            <button class="mini-btn" id="talk-send" type="button">说</button>
-          </div>
+          <section id="talk-panel" aria-label="与她聊天">
+            <div id="talk-log" role="log" aria-label="本次聊天" aria-live="polite"></div>
+            <div class="talk-box" id="talk-box">
+              <input id="talk-input" type="text" maxlength="200" autocomplete="off" enterkeyhint="send" aria-label="聊天内容" placeholder="跟她说句话…">
+              <button class="mini-btn" id="talk-send" type="button">发送</button>
+            </div>
+          </section>
           <div class="talk-reply hidden" id="talk-reply"></div>
-          <div class="scene-picker hidden" id="scene-picker">
+          <div class="scene-picker collapsed hidden" id="scene-picker">
             <div class="picker-head">
-              <span>外部场景</span>
+              <button type="button" class="mini-btn" id="scene-picker-toggle" aria-expanded="false">看看别处 ▾</button>
               <button type="button" class="mini-btn" id="follow-btn">跟随日程</button>
             </div>
             <div class="chips" id="scene-chips"></div>
@@ -396,7 +428,7 @@
           </div>
           <div class="next-list" id="next-list"></div>
           <div class="outfit-block">
-            <span>当前穿着</span>
+            <button type="button" class="mini-btn" id="outfit-open">👗 今日穿搭</button>
             <p id="outfit-text"></p>
           </div>
         </section>
@@ -432,18 +464,63 @@
         </div>
         <div class="cook-body">
           <div class="cook-step" id="cook-dish-step">
-            <div class="cook-filters">
-              <button type="button" data-cook-filter="all" class="active">全部</button>
-              <button type="button" data-cook-filter="早餐">早餐</button>
-              <button type="button" data-cook-filter="午餐">午餐</button>
-              <button type="button" data-cook-filter="晚餐">晚餐</button>
-              <button type="button" data-cook-filter="加餐">加餐</button>
+            <div class="cook-tabs" role="tablist" aria-label="做饭方式">
+              <button type="button" role="tab" data-cook-tab="fridge" class="active" aria-selected="true">冰箱里的菜</button>
+              <button type="button" role="tab" data-cook-tab="custom" aria-selected="false">✨ 自制菜品</button>
             </div>
-            <div class="cook-dishes" id="cook-dishes"></div>
-            <div class="cook-history" id="cook-history"></div>
+            <div id="cook-fridge-pane">
+              <div class="cook-filters" role="group" aria-label="餐次筛选">
+                <button type="button" data-cook-filter="all" class="active">全部</button>
+                <button type="button" data-cook-filter="早餐">早餐</button>
+                <button type="button" data-cook-filter="午餐">午餐</button>
+                <button type="button" data-cook-filter="晚餐">晚餐</button>
+                <button type="button" data-cook-filter="加餐">加餐</button>
+              </div>
+              <div class="cook-cuisine-filter">
+                <label for="cook-cuisine">菜系</label>
+                <select id="cook-cuisine"><option value="all">全部菜系</option></select>
+                <input type="search" id="cook-search" aria-label="搜索菜名、食材或调料"
+                       placeholder="搜菜名、食材或调料" maxlength="120" autocomplete="off">
+                <span id="cook-count" role="status" aria-live="polite"></span>
+              </div>
+              <details class="cook-shopping cook-unavailable" id="cook-shopping" hidden>
+                <summary id="cook-shopping-count">采购清单</summary>
+                <div class="cook-shopping-status-row">
+                  <p id="cook-shopping-status" role="status"></p>
+                  <button type="button" class="mini-btn" id="cook-shopping-refresh" aria-label="刷新采购和库存">刷新</button>
+                </div>
+                <ul id="cook-shopping-items"></ul>
+              </details>
+              <details class="cook-unavailable" id="cook-unavailable" hidden>
+                <summary id="cook-unavailable-count">缺料菜谱</summary>
+                <ul id="cook-unavailable-list"></ul>
+              </details>
+              <div class="cook-dishes" id="cook-dishes"></div>
+              <div class="cook-history" id="cook-history"></div>
+            </div>
+            <div class="cook-custom hidden" id="cook-custom-pane">
+              <p class="cook-custom-tip">从冰箱里挑食材和调料，选一种做法，让 AI 现想一道菜；做出来的菜会存成菜谱，下次食材够就能再做。</p>
+              <h4>食材 <small id="cook-pick-ing-count"></small></h4>
+              <div class="cook-chips" id="cook-ingredients" role="group" aria-label="食材"></div>
+              <h4>调料 <small id="cook-pick-sea-count"></small></h4>
+              <div class="cook-chips" id="cook-seasonings" role="group" aria-label="调料"></div>
+              <h4>做法</h4>
+              <div class="cook-chips" id="cook-methods" role="radiogroup" aria-label="烹饪方式"></div>
+              <label class="cook-custom-note">想法（可选）<input id="cook-custom-note" maxlength="40" placeholder="例如：想吃辣一点"></label>
+              <div class="cook-custom-actions">
+                <button type="button" class="cook-main-btn" id="cook-custom-go">让 AI 想一道菜</button>
+                <span class="cook-custom-status" id="cook-custom-status" role="status" aria-live="polite"></span>
+              </div>
+              <div class="cook-custom-result hidden" id="cook-custom-result"></div>
+              <div class="cook-saved" id="cook-saved"></div>
+            </div>
           </div>
           <div class="cook-step hidden" id="cook-game-step">
             <div class="cook-round" id="cook-round">第 1 / 3 关 · 切菜</div>
+            <div class="cook-cuisine-filter hidden" id="cook-plan-meal">
+              <label for="cook-meal-event">保存到</label>
+              <select id="cook-meal-event"><option value="">单独下厨</option></select>
+            </div>
             <div class="cook-game-stage" id="cook-game-stage"></div>
             <p class="cook-hint" id="cook-hint">按顺序切好食材</p>
             <button type="button" class="cook-main-btn hidden" id="cook-stop">下锅！</button>
@@ -528,6 +605,7 @@
             <h3 id="shop-title">商店</h3>
             <small id="shop-balance">钱包余额 --</small>
           </div>
+          <button type="button" class="mini-btn" id="wallet-toggle">钱包明细</button>
           <button type="button" class="mini-btn" id="shop-close" aria-label="关闭商店" title="关闭商店">×</button>
         </div>
         <div class="shop-tools">
@@ -596,8 +674,10 @@
             <small id="system-sub">书籍、商店、车库、钱包和观察窗版本</small>
           </div>
           <div class="system-actions">
+            <button type="button" class="mini-btn" id="persona-open">生成人格</button>
             <button type="button" class="mini-btn" id="system-refresh">重新检查</button>
             <button type="button" class="mini-btn" id="system-backup">备份数据</button>
+            <button type="button" class="mini-btn" id="system-backup-safe" title="隐藏聊天会话标识，去掉只属于本机的文件，适合附在 issue 里">脱敏导出</button>
             <button type="button" class="mini-btn" id="system-restore">恢复数据</button>
             <button type="button" class="mini-btn" id="system-export">导出诊断</button>
             <button type="button" class="mini-btn" id="system-reset-prefs">重置偏好</button>
@@ -606,6 +686,51 @@
           <input type="file" id="backup-file" class="hidden" accept=".json,application/json">
         </div>
         <div class="system-body" id="system-body"></div>
+      </div>
+    </div>
+
+    <div class="shop-modal hidden" id="setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+      <div class="shop-panel setup-panel">
+        <div class="shop-head">
+          <div>
+            <h3 id="setup-title">使用向导</h3>
+            <small>三步设置好：选打扰程度、确认聊天、试发一条</small>
+          </div>
+          <div class="system-actions">
+            <button type="button" class="mini-btn" id="setup-close" aria-label="关闭使用向导">×</button>
+          </div>
+        </div>
+        <div class="system-body" id="setup-body"></div>
+      </div>
+    </div>
+
+    <div class="shop-modal hidden" id="companion-modal" role="dialog" aria-modal="true" aria-labelledby="companion-title">
+      <div class="shop-panel setup-panel">
+        <div class="shop-head">
+          <div>
+            <h3 id="companion-title">陪伴设置</h3>
+            <small>她会留意、记住、主动做的事；关掉的不会再记，也不会再提</small>
+          </div>
+          <div class="system-actions">
+            <button type="button" class="mini-btn" id="companion-close" aria-label="关闭陪伴设置">×</button>
+          </div>
+        </div>
+        <div class="system-body" id="companion-body"></div>
+      </div>
+    </div>
+
+    <div class="shop-modal hidden" id="tomorrow-modal" role="dialog" aria-modal="true" aria-labelledby="tomorrow-title">
+      <div class="shop-panel setup-panel">
+        <div class="shop-head">
+          <div>
+            <h3 id="tomorrow-title">日程控制台</h3>
+            <small id="tomorrow-day">定好今天或明天的天气和必须安排的行程</small>
+          </div>
+          <div class="system-actions">
+            <button type="button" class="mini-btn" id="tomorrow-close" aria-label="关闭日程控制台">×</button>
+          </div>
+        </div>
+        <div class="system-body" id="tomorrow-body"></div>
       </div>
     </div>
 
@@ -934,35 +1059,38 @@
       </div>
       <div class="integration-list" id="integration-list"></div>
       <div class="integration-foot">
-        <span>这里集中展示 AstrBot 插件与虚拟人生的接入状态；具体插件页可在 AstrBot 插件管理中打开。</span>
+        <span>这里集中展示 AstrBot 插件与模拟人生的接入状态；具体插件页可在 AstrBot 插件管理中打开。</span>
       </div>
     </div>
   </div>
 
   <script src="assets/vehicle-art.js?v=20261108-garageroom"></script>
+  <script src="assets/home-miniatures.js?v=20261220-home2"></script>
   <script src="assets/furniture-art.js?v=20261106-appliance1"></script>
   <script src="assets/room-model.js?v=20261109-garagechar9"></script>
-  <script src="assets/interior-layout.js?v=20261109-stairicon1"></script>
+  <script src="assets/interior-layout.js?v=20261220-home2"></script>
   <script src="assets/destination-art.js?v=20261105-1"></script>
   <script src="assets/house-interior.js?v=20261108-garageroom"></script>
   <script src="assets/object-shapes.js?v=20261105-shapes1"></script>
-  <script src="assets/furniture-finish.js?v=20261106-home2"></script>
+  <script src="assets/furniture-finish.js?v=20261220-home2"></script>
   <script src="assets/goods-size.js?v=20261108-size3"></script>
-  <script src="assets/room-perspective.js?v=20261109-noseout1"></script>
-  <script src="assets/scene-studio.js?v=20261109-stairdown1"></script>
-  <script src="assets/room-controls.js?v=20261105-1"></script>
+  <script src="assets/home-finish.js?v=20261218-homelook2"></script>
+  <script src="assets/room-perspective.js?v=20261218-homelook2"></script>
+  <script src="assets/scene-studio.js?v=20261220-home2"></script>
+  <script src="assets/room-controls.js?v=20261220-home2"></script>
   <script src="assets/destination-interiors.js?v=20261106-places3"></script>
   <script src="assets/garage-destinations.js?v=20261106-places1"></script>
   <script src="assets/product-art.js?v=20261105-products1"></script>
   <script src="assets/product-art-extra.js?v=20261107-goods2"></script>
-  <script src="assets/furniture-icons.js?v=20261107-icons1"></script>
+  <script src="assets/home-art.js?v=20261218-homelook2"></script>
+  <script src="assets/furniture-icons.js?v=20261218-homelook2"></script>
   <script src="assets/item-artwork.js?v=20261109-stairicon2"></script>
-  <script type="text/x-lazy-3d" data-src="assets/room-3d-models.js?v=20261110-split1"></script>
-  <script type="text/x-lazy-3d" data-src="assets/room-3d-atmosphere.js?v=20261107-3d13"></script>
-  <script type="text/x-lazy-3d" data-src="assets/room-3d-outdoor.js?v=20261109-garagedoor1"></script>
-  <script type="text/x-lazy-3d" data-src="assets/destination-3d.js?v=20261110-split1"></script>
-  <script type="text/x-lazy-3d" data-src="assets/bedroom-3d.js?v=20261109-stairs1"></script>
-  <script src="./app.js?v=20261110-perf1"></script>
+  <script type="text/x-lazy-3d" data-src="assets/room-3d-models.js?v=20261220-home3"></script>
+  <script type="text/x-lazy-3d" data-src="assets/room-3d-atmosphere.js?v=20261221-perf1"></script>
+  <script type="text/x-lazy-3d" data-group="world" data-src="assets/room-3d-outdoor.js?v=20261221-perf1"></script>
+  <script type="text/x-lazy-3d" data-group="world" data-src="assets/destination-3d.js?v=20261202-ride1"></script>
+  <script type="text/x-lazy-3d" data-src="assets/bedroom-3d.js?v=20261221-perf1"></script>
+  <script src="./app.js?v=20261220-home2"></script>
 </body>
 </html>
 

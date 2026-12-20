@@ -173,7 +173,7 @@ def format_schedule_text(plan: Any, now: datetime, limit: int = 20) -> str:
     try:
         items = list(getattr(plan, "timeline", ()) or ())
     except Exception:
-        logger.debug("[虚拟人生] format_schedule_text 出错，已忽略", exc_info=True)
+        logger.debug("[模拟人生] format_schedule_text 出错，已忽略", exc_info=True)
         return ""
     if not items:
         return ""
@@ -189,7 +189,7 @@ def format_schedule_text(plan: Any, now: datetime, limit: int = 20) -> str:
             if start <= current_min < end:
                 line += " ← 现在"
         except Exception:
-            logger.debug("[虚拟人生] format_schedule_text 出错，已忽略", exc_info=True)
+            logger.debug("[模拟人生] format_schedule_text 出错，已忽略", exc_info=True)
         lines.append(line)
     return "\n".join(lines)
 
@@ -289,7 +289,7 @@ def parse_detection(
     try:
         payload = extract_json_object(str(raw or ""))
     except Exception:
-        logger.debug("[虚拟人生] parse_detection 出错，已忽略", exc_info=True)
+        logger.debug("[模拟人生] parse_detection 出错，已忽略", exc_info=True)
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
@@ -394,8 +394,10 @@ def schedule_has_similar(
 ) -> bool:
     """同一时间段里已有相近活动时视为重复，不再插入。"""
     target = _norm(activity)
-    if len(target) < 4:
+    if not target:
         return False
+    # 做饭、洗澡这类两三个字的活动只认同名/包含，不做近似判断，免得误伤
+    short = len(target) < 4
     start = moment.hour * 60 + moment.minute
     end = start + max(5, int(minutes))
     for item in getattr(plan, "timeline", ()) or ():
@@ -403,12 +405,16 @@ def schedule_has_similar(
             item_start = int(str(item.start).split(":")[0]) * 60 + int(str(item.start).split(":")[1])
             item_end = 24 * 60 if item.end == "24:00" else int(str(item.end).split(":")[0]) * 60 + int(str(item.end).split(":")[1])
         except Exception:
-            logger.debug("[虚拟人生] schedule_has_similar 出错，已忽略", exc_info=True)
+            logger.debug("[模拟人生] schedule_has_similar 出错，已忽略", exc_info=True)
             continue
         if item_end <= start or item_start >= end:
             continue
         text = _norm(item.activity)
         if not text:
+            continue
+        if short:
+            if target in text:
+                return True
             continue
         if target in text or text in target:
             return True
@@ -446,8 +452,25 @@ def replace_dish_in_timeline(
     try:
         return replace(plan, timeline=tuple(items)), True
     except Exception:
-        logger.debug("[虚拟人生] replace_dish_in_timeline 出错，已忽略", exc_info=True)
+        logger.debug("[模拟人生] replace_dish_in_timeline 出错，已忽略", exc_info=True)
         return plan, False
+
+
+def find_menu_meal(menu: Any, meal: str) -> dict | None:
+    meals = menu.get("meals") if isinstance(menu, dict) else None
+    if not isinstance(meals, list):
+        return None
+    wanted = _canonical_meal(meal)
+    for entry in meals:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("meal") or "").strip()
+        canonical_name = _canonical_meal(name)
+        if canonical_name and wanted and canonical_name == wanted:
+            return entry
+        if name and (name == wanted or (wanted and wanted in name) or (name in wanted)):
+            return entry
+    return None
 
 
 def update_menu_state(
@@ -464,27 +487,7 @@ def update_menu_state(
 ) -> tuple[str, bool]:
     """把菜单中某一餐改成新菜；返回 (旧菜名, 是否改动)。"""
     menus = state.get("menus")
-    if not isinstance(menus, dict):
-        return "", False
-    menu = menus.get(menu_key)
-    if not isinstance(menu, dict):
-        return "", False
-    meals = menu.get("meals")
-    if not isinstance(meals, list):
-        return "", False
-    wanted = _canonical_meal(meal)
-    target = None
-    for entry in meals:
-        if not isinstance(entry, dict):
-            continue
-        name = str(entry.get("meal") or "").strip()
-        canonical_name = _canonical_meal(name)
-        if canonical_name and wanted and canonical_name == wanted:
-            target = entry
-            break
-        if name and (name == wanted or (wanted and wanted in name) or (name in wanted)):
-            target = entry
-            break
+    target = find_menu_meal(menus.get(menu_key), meal) if isinstance(menus, dict) else None
     if target is None:
         return "", False
     old_dish = str(target.get("dish") or "").strip()
@@ -517,6 +520,10 @@ class ChatScheduleState:
         self.path = Path(path)
         self._data: dict[str, Any] | None = None
 
+    def reset(self) -> None:
+        """丢掉内存缓存（恢复备份后调用），下次从文件重新读。"""
+        self._data = None
+
     def load(self) -> dict[str, Any]:
         if self._data is not None:
             return self._data
@@ -528,7 +535,7 @@ class ChatScheduleState:
                 if isinstance(parsed, dict):
                     payload = parsed
         except Exception:
-            logger.debug("[虚拟人生] load 出错，已忽略", exc_info=True)
+            logger.debug("[模拟人生] load 出错，已忽略", exc_info=True)
             payload = {}
         if not isinstance(payload, dict):
             payload = {}
@@ -544,7 +551,7 @@ class ChatScheduleState:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_json(self.path, data)
         except Exception:
-            logger.debug("[虚拟人生] save 出错，已忽略", exc_info=True)
+            logger.debug("[模拟人生] save 出错，已忽略", exc_info=True)
 
 
 def allow_check(

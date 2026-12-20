@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "personas": {
+    "小雨": {
+      "vehicles": [
+        {
+          "id": "car_white",
+          "name": "白色小车",
+          "plate": "沪A·M320",
+          "fuel": 68,
+          "status": "parked",
+          "driver": "",
+          "destination": "",
+          "started_at": "",
+          "eta": "",
+          "trip_id": ""
+        },
+        {
+          "id": "car_jeep",
+          "name": "吉普",
+          "plate": "沪A·J4X4",
+          "fuel": 82,
+          "status": "parked",
+          "driver": "",
+          "destination": "",
+          "started_at": "",
+          "eta": "",
+          "trip_id": ""
+        },
+        {
+          "id": "car_sports",
+          "name": "跑车",
+          "plate": "沪A·GT886",
+          "fuel": 74,
+          "status": "parked",
+          "driver": "",
+          "destination": "",
+          "started_at": "",
+          "eta": "",
+          "trip_id": ""
+        }
+      ],
+      "trips": []
+    }
+  }
+}

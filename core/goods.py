@@ -47,11 +47,11 @@ def list_goods(category: str = "", *, limit: int = 40) -> list[dict[str, Any]]:
     return items[: max(1, int(limit or 40))]
 
 
-def find_goods(query: str) -> dict[str, Any] | None:
+def find_goods(query: str, *, catalog: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
     text = str(query or "").strip().casefold()
     if not text:
         return None
-    items = load_goods()
+    items = load_goods() if catalog is None else catalog
     for item in items:
         if text in (
             str(item.get("id") or "").casefold(),
@@ -86,9 +86,8 @@ def use_item(
     text = str(query or "").strip().casefold()
     if not text:
         return {"ok": False, "error": "没有指定物品"}
-    snapshot = money.snapshot(data_dir, persona, limit=1)
     possession = None
-    for item in snapshot.get("possessions") or []:
+    for item in money.possessions(data_dir, persona):
         if text in (
             str(item.get("id") or "").casefold(),
             str(item.get("name") or "").casefold(),
@@ -152,6 +151,8 @@ def purchase(
     count = max(1, min(int(quantity or 1), 5))
     unit_price = round(float(item.get("price") or 0.0), 2)
     amount = round(unit_price * count, 2)
+    order = (delivery.prepare_order(persona, item, count, amount, now=at, minutes=delivery_minutes)
+             if delivery_minutes > 0 else None)
     result = money.spend(
         data_dir,
         persona,
@@ -159,19 +160,18 @@ def purchase(
         f"买{item.get('name')}×{count}",
         kind="purchase",
         at=at,
+        delivery_order=order,
+        items=[{
+            "id": item.get("id"),
+            "name": item.get("name"),
+            "category": item.get("category"),
+            "price": unit_price,
+            "book_id": item.get("book_id"),
+        } for _ in range(count)] if delivery_minutes <= 0 else None,
     )
     if not result.get("ok"):
         return result
     if delivery_minutes > 0:
-        order = delivery.place_order(
-            data_dir,
-            persona,
-            item,
-            count,
-            amount,
-            now=at,
-            minutes=delivery_minutes,
-        )
         return {
             "ok": True,
             "goods": item,
@@ -181,20 +181,6 @@ def purchase(
             "delivery": True,
             "order": order,
         }
-    for _ in range(count):
-        money.add_possession(
-            data_dir,
-            persona,
-            {
-                "id": item.get("id"),
-                "name": item.get("name"),
-                "category": item.get("category"),
-                "price": unit_price,
-                "book_id": item.get("book_id"),
-            },
-            source="purchase",
-            at=at,
-        )
     return {
         "ok": True,
         "goods": item,

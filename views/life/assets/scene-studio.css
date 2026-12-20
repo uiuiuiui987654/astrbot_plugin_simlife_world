@@ -6,7 +6,7 @@
 .floor-tab,.floor-follow { border: 1px solid #526452; border-radius: 8px; background: #263a32; color: #d6dfcc; padding: 6px 12px; cursor: pointer; font: 11px var(--font); }
 .floor-tab.active { background: #ddc49a; border-color: #ead7b0; color: #35483c; font-weight: 700; }
 .floor-follow { margin-left: auto; background: transparent; color: #b8c8b1; }
-.floor-note { font-size: 10px; color: #adb9a4; }
+.floor-note { font-size: 12.5px; color: #adb9a4; }
 .studio-item { cursor: pointer; outline: none; }
 .studio-item:hover,.studio-item:focus-visible { filter: brightness(1.15) drop-shadow(0 0 4px #ffe4a6); }
 .studio-item:focus-visible .item-footprint { fill: #ffdb9922; stroke: #ffe5ab; stroke-width: 2; }
@@ -29,7 +29,7 @@
 .projected-room .covered-weather { inset: 0; clip-path: polygon(0 0,100% 0,100% 38%,0 38%); }
 .studio-close .room-label { max-width: 70%; background: #263b36da; border-color: #c9d0b544; }
 .studio-close .room-label small { color: #d0d8c2; max-width: 210px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.environment-badge { position: absolute; right: 9px; top: 10px; padding: 5px 8px; font-size: 9px; letter-spacing: .06em; background: #19342bc9; color: #eee4cc; border: 1px solid #d0d5b52e; border-radius: 20px; z-index: 10; pointer-events: none; }
+.environment-badge { position: absolute; right: 9px; top: 10px; padding: 5px 8px; font-size: 12px; letter-spacing: .06em; background: #19342bc9; color: #eee4cc; border: 1px solid #d0d5b52e; border-radius: 20px; z-index: 10; pointer-events: none; }
 .scene-stage { border-color: #a9bc9455; min-height: 240px; }
 .scene-picker .chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 5px; scrollbar-width: thin; scrollbar-color: #6a8170 transparent; }
 .scene-picker .chip { flex: 0 0 auto; }
@@ -101,7 +101,7 @@
 .scene.studio-outdoor .unified-art { filter: none; }
 .scene.studio-outdoor .scene-character-wrap { bottom: 5%; right: 8%; left: auto; width: 84px; height: 145px; }
 .scene.studio-outdoor .scene-character { width: 78px; height: 134px; }
-.appearance-badge { position: absolute; left: 11px; bottom: 10px; z-index: 10; max-width: 65%; padding: 4px 8px; border-radius: 8px; color: #e6ddcb; background: #293e35cf; font-size: 9px; pointer-events: none; }
+.appearance-badge { position: absolute; left: 11px; bottom: 10px; z-index: 10; max-width: 65%; padding: 4px 8px; border-radius: 8px; color: #e6ddcb; background: #293e35cf; font-size: 12px; pointer-events: none; }
 .no-anim .precipitation i { top: var(--top); }
 .studio-close .covered-weather { bottom: 41%; z-index: 1; }
 @media (prefers-reduced-motion: reduce) { .precipitation i { top: var(--top); } }

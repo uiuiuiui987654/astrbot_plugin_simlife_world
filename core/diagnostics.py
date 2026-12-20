@@ -14,6 +14,7 @@ from . import (
     garage,
     goods,
     health_journal,
+    kitchen_store,
     money,
     mood_history,
     view_state,
@@ -60,22 +61,25 @@ def build(
     try:
         home_items, _ = view_state.load_home_items(plans_path)
     except Exception:
-        logger.debug("[虚拟人生] build 出错，已忽略", exc_info=True)
+        logger.debug("[模拟人生] build 出错，已忽略", exc_info=True)
         home_items = []
     try:
         state = view_state.build_state(plans_path, persona, now=moment)
     except Exception as exc:
-        logger.warning("[虚拟人生] build 失败: %s", exc, exc_info=True)
+        logger.warning("[模拟人生] build 失败: %s", exc, exc_info=True)
         state = {"ok": False, "error": str(exc)}
     wallet = money.snapshot(plans_path.parent, persona, limit=1)
     garage_state = garage.snapshot(plans_path.parent, persona, now=moment)
     entries = diary.list_entries(data_dir, persona)
     moods = mood_history.list_entries(data_dir, persona, limit=60)
-    pending = view_state.load_pending_actions(plans_path, persona)
+    pending_error = ""
     try:
-        cooking_payload = json.loads(
-            (data_dir / "cooking_history.json").read_text(encoding="utf-8")
-        )
+        pending = view_state.load_pending_actions(plans_path, persona)
+    except view_state.PendingActionDataError as exc:
+        pending = []
+        pending_error = str(exc)
+    try:
+        cooking_payload = kitchen_store.history(data_dir)
     except (OSError, ValueError, TypeError):
         cooking_payload = []
     cooking_count = len(cooking_payload) if isinstance(cooking_payload, list) else 0
@@ -160,6 +164,11 @@ def build(
             "detail": _frontend_version(),
         },
     ]
+    if pending_error:
+        checks.append({
+            "id": "pending_actions", "label": "待处理记录",
+            "ok": False, "detail": pending_error,
+        })
     invalid_scenes = [
         item
         for item in (state.get("timeline") or [])

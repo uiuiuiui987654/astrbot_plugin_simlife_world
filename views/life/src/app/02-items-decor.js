@@ -99,9 +99,13 @@
   }
 
   function fetchWishes() {
-    fetch('/api/item_wishes', { cache: 'no-store' })
+    // 灵感按角色保存，必须带上当前角色，否则后端只返回没有角色的记录
+    var persona = String((state.data && state.data.persona) || state.persona || '');
+    var sequence = ++wishesSequence;
+    return fetch('/api/item_wishes?persona=' + encodeURIComponent(persona), { cache: 'no-store' })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (sequence !== wishesSequence) return;
         state.wishes = Array.isArray(data.wishes) ? data.wishes : [];
         updateItemCounts();
       })
@@ -115,6 +119,7 @@
     }
     var root = $('item-groups');
     if (!root) return;
+    updateItemCounts();
     if (!state.homeItems.length) {
       root.innerHTML = '<div class="empty-next">还没有加载到物品清单</div>';
       return;
@@ -138,7 +143,8 @@
     });
     var html = [];
     Object.keys(groups).forEach(function (room) {
-      html.push('<div class="item-group"><h4>' + escapeHtml(room) + '</h4><div class="item-buttons">');
+      html.push('<div class="item-group"><h4>' + escapeHtml(room) + '<small>' + groups[room].length +
+        ' 件</small></h4><div class="item-buttons">');
       groups[room].forEach(function (item) {
         html.push(
           '<button type="button" class="item-chip" data-id="' + escapeHtml(item.id) + '">' +
@@ -173,6 +179,7 @@
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '装潢模式加载失败');
         state.decorItems = Array.isArray(data.items) ? data.items : [];
+        state.decorSurfaces = Array.isArray(data.surfaces) ? data.surfaces : [];
         if (open) toggleItemDrawer(true);
         else if (state.decorMode) renderDecorDrawer();
       })
@@ -185,7 +192,7 @@
     var root = $('item-groups');
     if (!root) return;
     var countNode = $('item-count');
-    if (countNode) countNode.textContent = '移动、收起或放回原始家具';
+    if (countNode) countNode.textContent = '移动、收起、换画面或换颜色';
     var query = String(state.itemQuery || '').trim().toLowerCase();
     var items = (state.decorItems || []).filter(function (item) {
       return !query || [item.name, item.room]
@@ -199,6 +206,7 @@
     });
     var rooms = decorRooms();
     var html = [];
+    if (!query) html.push(decorSurfaceHtml());
     Object.keys(groups).forEach(function (room) {
       html.push('<div class="item-group"><h4>' + escapeHtml(room) +
         '</h4><div class="decor-furniture-list">');
@@ -217,6 +225,7 @@
           '<span class="decor-furniture-icon">' + itemIconSvg(item) + '</span>' +
           '<span class="decor-furniture-name">' + escapeHtml(item.name || item.id) +
           '<small>' + escapeHtml(item.stored ? '已收起' : selectedRoom) +
+          (item.look ? ' · 现在：' + escapeHtml(item.look) : '') +
           '</small></span>' +
           '<select class="mini-btn" data-decor-room>' + options + '</select>' +
           '<button type="button" class="mini-btn" data-decor-move>' +
@@ -227,14 +236,27 @@
           (item.custom_place || item.stored ?
             '<button type="button" class="mini-btn" data-decor-reset>' +
             '重置</button>' : '') +
-          '</div>'
+          (item.stored ? '' :
+            '<button type="button" class="mini-btn" data-decor-look-open>' +
+            (item.is_picture ? '换画' : '外观') + '</button>') +
+          '</div>' +
+          (state.decorLookOpen === item.id && !item.stored ?
+            '<div class="decor-look-row" data-decor-look-id="' + escapeHtml(item.id) + '">' +
+            '<input type="text" maxlength="60" data-decor-look-text placeholder="' +
+            (item.is_picture ? '换成什么画面？如：海边日落、我俩的合照' : '换成什么样？如：浅蓝色条纹、奶白色') +
+            '" value="' + escapeHtml(item.look || '') + '">' +
+            '<button type="button" class="mini-btn" data-decor-look-apply>应用</button>' +
+            (item.look ? '<button type="button" class="mini-btn" data-decor-look-reset>原样</button>' : '') +
+            '</div>' : '')
         );
       });
       html.push('</div></div>');
     });
+    if (!query) html.push(decorChangesHtml());
     root.innerHTML = html.length
       ? html.join('')
       : '<div class="empty-next">没有匹配的家具。</div>';
+    bindDecorLooks(root);
     root.querySelectorAll('[data-decor-move]').forEach(function (button) {
       button.addEventListener('click', function () {
         var row = button.closest('[data-decor-id]');
@@ -262,6 +284,113 @@
     });
   }
 
+  // 墙面、地板、地毯、窗帘：不是家具，按房间改
+  function decorSurfaceHtml() {
+    var surfaces = state.decorSurfaces || [];
+    if (!surfaces.length) return '';
+    var rooms = [];
+    surfaces.forEach(function (entry) { if (rooms.indexOf(entry.room) < 0) rooms.push(entry.room); });
+    var room = rooms.indexOf(state.decorSurfaceRoom) >= 0 ? state.decorSurfaceRoom
+      : rooms.indexOf(state.previewRoom) >= 0 ? state.previewRoom
+        : rooms.indexOf(((state.data || {}).now || {}).room) >= 0 ? state.data.now.room : rooms[0];
+    var parts = surfaces.filter(function (entry) { return entry.room === room; });
+    var part = parts.filter(function (entry) { return entry.part === state.decorSurfacePart; })[0] || parts[0];
+    return '<div class="item-group"><h4>墙面 · 地板 · 地毯 · 窗帘</h4>' +
+      '<div class="decor-look-row decor-surface-row">' +
+      '<select class="mini-btn" data-decor-surface-room>' + rooms.map(function (name) {
+        return '<option value="' + escapeHtml(name) + '"' + (name === room ? ' selected' : '') + '>' + escapeHtml(name) + '</option>';
+      }).join('') + '</select>' +
+      '<select class="mini-btn" data-decor-surface-part>' + parts.map(function (entry) {
+        return '<option value="' + escapeHtml(entry.part) + '"' + (entry === part ? ' selected' : '') + '>' +
+          escapeHtml(entry.name) + (entry.look ? ' ●' : '') + '</option>';
+      }).join('') + '</select>' +
+      '<input type="text" maxlength="60" data-decor-look-text placeholder="' +
+      (part.part === 'floor' ? '如：木地板、浅灰色瓷砖' : '如：奶白色、雾蓝色条纹') +
+      '" value="' + escapeHtml(part.look || '') + '">' +
+      '<button type="button" class="mini-btn" data-decor-surface-apply>应用</button>' +
+      (part.look ? '<button type="button" class="mini-btn" data-decor-surface-reset>原样</button>' : '') +
+      '</div></div>';
+  }
+
+  function decorChangesHtml() {
+    var changes = state.homeChanges || [];
+    if (!changes.length) return '';
+    return '<div class="item-group"><h4>最近的改动</h4><div class="decor-change-list">' +
+      changes.slice(0, 8).map(function (entry) {
+        var at = String(entry.at || '');
+        return '<div class="decor-change"><small>' + escapeHtml(at.slice(5, 10) + ' ' + at.slice(11, 16)) +
+          ' · ' + escapeHtml(entry.by || '她') + '</small>' + escapeHtml(entry.text || '') + '</div>';
+      }).join('') + '</div></div>';
+  }
+
+  function bindDecorLooks(root) {
+    root.querySelectorAll('[data-decor-look-open]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var row = button.closest('[data-decor-id]');
+        if (!row) return;
+        var id = row.getAttribute('data-decor-id');
+        state.decorLookOpen = state.decorLookOpen === id ? null : id;
+        renderDecorDrawer();
+        var input = document.querySelector('[data-decor-look-id] [data-decor-look-text]');
+        if (input) input.focus();
+      });
+    });
+    root.querySelectorAll('[data-decor-look-id]').forEach(function (row) {
+      var id = row.getAttribute('data-decor-look-id');
+      var input = row.querySelector('[data-decor-look-text]');
+      var apply = row.querySelector('[data-decor-look-apply]');
+      var reset = row.querySelector('[data-decor-look-reset]');
+      function send() { applyDecorLook({ item_id: id, content: input ? input.value : '' }, apply); }
+      if (apply) apply.addEventListener('click', send);
+      if (input) input.addEventListener('keydown', function (event) { if (event.key === 'Enter') send(); });
+      if (reset) reset.addEventListener('click', function () { applyDecorLook({ item_id: id, reset: true }, reset); });
+    });
+    var surface = root.querySelector('.decor-surface-row');
+    if (!surface) return;
+    var roomSelect = surface.querySelector('[data-decor-surface-room]');
+    var partSelect = surface.querySelector('[data-decor-surface-part]');
+    var text = surface.querySelector('[data-decor-look-text]');
+    var applySurface = surface.querySelector('[data-decor-surface-apply]');
+    var resetSurface = surface.querySelector('[data-decor-surface-reset]');
+    function target(extra) {
+      return Object.assign({ room: roomSelect.value, part: partSelect.value }, extra);
+    }
+    roomSelect.addEventListener('change', function () { state.decorSurfaceRoom = roomSelect.value; renderDecorDrawer(); });
+    partSelect.addEventListener('change', function () { state.decorSurfacePart = partSelect.value; renderDecorDrawer(); });
+    function sendSurface() { applyDecorLook(target({ content: text.value }), applySurface); }
+    applySurface.addEventListener('click', sendSurface);
+    text.addEventListener('keydown', function (event) { if (event.key === 'Enter') sendSurface(); });
+    if (resetSurface) resetSurface.addEventListener('click', function () { applyDecorLook(target({ reset: true }), resetSurface); });
+  }
+
+  // 主人在面板里直接改：换画面、换颜色花色、刷墙换地板；她聊天时会知道家里变了
+  function applyDecorLook(payload, button) {
+    if (!payload.reset && !String(payload.content || '').trim()) {
+      showToast('先写上要换成什么');
+      return;
+    }
+    if (button) button.disabled = true;
+    payload.persona = (state.data && state.data.persona) || '';
+    fetch('/api/decor/look', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '没改成');
+        showToast(data.message || '改好了');
+        state.decorLookOpen = null;
+        fetchHomeItems();
+        fetchState();
+        fetchDecorItems(state.decorMode);
+      })
+      .catch(function (error) {
+        if (button) button.disabled = false;
+        showToast(error && error.message ? error.message : '没改成');
+      });
+  }
+
   function openDecorDrawer() {
     state.decorMode = true;
     if (window.Room3D) Room3D.dragEnabled = true;
@@ -281,9 +410,9 @@
     var toggle = $('decor-toggle');
     if (toggle) toggle.classList.remove('active');
     var heading = document.querySelector('#item-drawer .drawer-head h3');
-    if (heading) heading.textContent = '可互动物品';
+    if (heading) heading.textContent = '家中物件';
     var search = $('item-search');
-    if (search) search.placeholder = '搜索家具...';
+    if (search) search.placeholder = '搜索家具或房间';
     toggleItemDrawer(false);
     renderScene(true);
   }
@@ -474,8 +603,8 @@
     if (toggle) toggle.textContent = '物品 ' + state.homeItems.length;
     var itemCount = $('item-count');
     if (itemCount) {
-      itemCount.textContent = '共 ' + state.homeItems.length + ' 件 · ' +
-        hotspotCount + ' 件家具可直接点击';
+      if (!state.decorMode) itemCount.textContent = state.homeItems.length + ' 件' +
+        (hotspotCount !== state.homeItems.length ? ' · 可互动 ' + hotspotCount + ' 件' : '');
     }
     var today = todayString();
     var wishCount = state.wishes.filter(function (wish) {
@@ -509,6 +638,48 @@
     node.classList.toggle('off', item.power_on === false);
   }
 
+  // 她不在家时（外出、在路上、旅行中）家里的东西她碰不到：后端会拒绝这些互动，这里提前说明并禁用按钮
+  function herAwayText() {
+    var data = state.data || {};
+    var now = data.now;
+    if (!now) return '';
+    var kind = String(now.kind || 'home');
+    if (kind === 'home') return '';
+    var travel = data.travel || {};
+    var onTrip = Boolean(travel.city) &&
+      ['depart', 'away', 'return'].indexOf(String(travel.phase || '')) >= 0;
+    var where = String(now.location || '').trim();
+    var detail = kind === 'transit' ? '在路上' : '';
+    if (onTrip) {
+      detail = '在' + travel.city + '旅行' + (detail ? '，' + detail : '');
+    } else if (where && kind !== 'transit') {
+      detail = '在' + where;
+    }
+    return herName() + (detail ? detail + '，' : '') + '家里暂时没人，等她回来再互动吧。';
+  }
+
+  function renderItemAway() {
+    var text = herAwayText();
+    var node = $('item-away');
+    if (node) {
+      node.innerHTML = text ? '<b>正在外出</b>' + escapeHtml(text) : '';
+      node.classList.toggle('hidden', !text);
+    }
+    var popover = $('item-popover');
+    if (popover) popover.classList.toggle('her-away', Boolean(text));
+    var buttons = [$('interact-action'), $('game-open')];
+    var actionBox = $('item-actions');
+    if (actionBox) {
+      Array.prototype.push.apply(buttons, actionBox.querySelectorAll('.pop-action'));
+    }
+    buttons.forEach(function (button) {
+      if (!button) return;
+      button.disabled = Boolean(text);
+      if (text) button.title = '她正在外出';
+      else if (button.title === '她正在外出') button.title = '';
+    });
+  }
+
   function updateItemView(item) {
     if (!item) return;
     state.selectedItem = item;
@@ -517,6 +688,7 @@
     renderItemActions(item);
     var interactButton = $('interact-action');
     if (interactButton) interactButton.textContent = interactLabelFor(item);
+    renderItemAway();
   }
 
   function openItem(itemId) {
@@ -549,12 +721,13 @@
     var gameBox = $('game-box');
     if (gameBox) gameBox.classList.toggle('hidden', !isGameItem(item));
     var gameOpen = $('game-open');
-    if (gameOpen) gameOpen.textContent = isBoardGame(item) ? '开一局桌游' : '和月月打游戏';
+    if (gameOpen) gameOpen.textContent = isBoardGame(item) ? '开一局桌游' : ('和' + herName() + '打游戏');
     renderItemState(item);
     renderItemActions(item);
     var interactButton = $('interact-action');
     if (interactButton) interactButton.textContent = interactLabelFor(item);
     setInteractionReply('');
+    renderItemAway();
     $('item-popover').classList.remove('hidden');
     $('item-drawer').classList.add('hidden');
   }

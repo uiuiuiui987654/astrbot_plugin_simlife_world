@@ -149,12 +149,21 @@
     var th=terrace?6.2:4.6;[[W+4.2,-6.5,1.1],[W+7,-2.6,.9],[W+11.5,D+2.5,1],[W+9.5,-9.5,.85],[W+13,D+10,.95],[-3.5,D+7.8,1.05],[W+13,-6,1.2],[-8,D+9.5,1]].forEach(function(q){tree(k,q[0],g,q[1],th*q[2],rnd,mats,world);});
     // hedges
     var hedgeM=k.material('#728f6c',.9);world.foliage.push(hedgeM);var hedges=k.prop(null,'hedges','树篱');
-    function shrub(p,x,z,s,m){for(var i=0;i<5;i++){var a=i*1.3+rnd(),rr=s*(.45+rnd()*.25);k.sph(p,x+Math.cos(a)*s*.35,g+rr*.8+(i===4?s*.25:0),z+Math.sin(a)*s*.35,rr,rr*.85,rr,m);}}
+    // Small shrubs sit beyond the balcony rail. Keep the full mesh on the
+    // plants beside the camera, and share a lighter mesh across the garden.
+    var shrubGeo=k.keep(new T.SphereGeometry(1,k.fine?12:8,k.fine?9:6));
+    function shrub(p,x,z,s,m){
+      for(var i=0;i<5;i++){
+        var a=i*1.3+rnd(),rr=s*(.45+rnd()*.25);
+        var bush=k.mesh(shrubGeo,m,p,x+Math.cos(a)*s*.35,g+rr*.8+(i===4?s*.25:0),z+Math.sin(a)*s*.35);
+        bush.scale.set(rr,rr*.85,rr);
+      }
+    }
     [[W+3.1,-10.5,-1.4],[W+3.1,1.4,D+2.6]].forEach(function(r){for(var zz=r[1];zz<=r[2];zz+=.75)shrub(hedges,r[0]+Math.sin(zz*3)*.06,zz,.75,hedgeM);});for(var xx=-12;xx<=-1;xx+=.75)if(Math.abs(xx+5.9)>.9)shrub(hedges,xx,D+6,.75,hedgeM);
     // flower beds along the house (instanced blossoms)
     var beds=[[W+1.7,W+2.65,-10.2,-.9],[W+1.7,W+2.65,-.7,D+2.7],[W+5.1,W+7.1,D+1.5,D+4.3]],fb=k.prop(null,'flower_beds','花圃'),soil=k.material('#6b5443',.95),edge=k.material('#c9bfae',.85);
     beds.forEach(function(b){var cx=(b[0]+b[1])/2,cz=(b[2]+b[3])/2,w=b[1]-b[0],d=b[3]-b[2];k.box(fb,cx,g+.05,cz,w,.1,d,soil,.02).receiveShadow=true;[[cx,b[2],w+.12,.08],[cx,b[3],w+.12,.08]].forEach(function(q){k.box(fb,q[0],g+.07,q[1],q[2],.14,q[3],edge,.02);});[[b[0],cz],[b[1],cz]].forEach(function(q){k.box(fb,q[0],g+.07,q[1],.08,.14,d,edge,.02);});});
-    var N=260,bloomGeo=k.keep(new T.SphereGeometry(1,8,6)),inst=new T.InstancedMesh(bloomGeo,k.material('#ffffff',.7),N),stems=new T.InstancedMesh(k.keep(new T.CylinderGeometry(.006,.008,1,4)),k.material('#6f9465',.8),N),leaves=new T.InstancedMesh(k.keep(new T.SphereGeometry(1,7,5)),k.material('#7f9f74',.85),N),m4=new T.Matrix4(),q=new T.Quaternion(),col=new T.Color(),cols=['#f2c9d2','#f7e2a4','#ffffff','#c8abc2','#e8857a','#b7c9e8'];
+    var N=260,bloomGeo=k.keep(new T.SphereGeometry(1,k.fine?7:6,k.fine?5:4)),inst=new T.InstancedMesh(bloomGeo,k.material('#ffffff',.7),N),stems=new T.InstancedMesh(k.keep(new T.CylinderGeometry(.006,.008,1,4,1,true)),k.material('#6f9465',.8),N),leaves=new T.InstancedMesh(k.keep(new T.SphereGeometry(1,6,4)),k.material('#7f9f74',.85),N),m4=new T.Matrix4(),q=new T.Quaternion(),col=new T.Color(),cols=['#f2c9d2','#f7e2a4','#ffffff','#c8abc2','#e8857a','#b7c9e8'];
     for(var b=0;b<N;b++){var bd=beds[b%3],x=bd[0]+.12+rnd()*(bd[1]-bd[0]-.24),z=bd[2]+.12+rnd()*(bd[3]-bd[2]-.24),hgt=.16+rnd()*.2,base=g+.1,sc=.035+rnd()*.03;
       m4.compose(new T.Vector3(x,base+hgt,z),q,new T.Vector3(sc,sc*.7,sc));inst.setMatrixAt(b,m4);inst.setColorAt(b,col.set(cols[b%cols.length]));
       m4.compose(new T.Vector3(x,base+hgt/2,z),q,new T.Vector3(1,hgt,1));stems.setMatrixAt(b,m4);

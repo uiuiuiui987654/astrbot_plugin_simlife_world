@@ -15,10 +15,14 @@ if __package__:
 else:
     # The interaction regression suite loads this module directly from a file.
     import importlib.util
-    _wardrobe_spec = importlib.util.spec_from_file_location("virtual_life_wardrobe", Path(__file__).with_name("wardrobe.py"))
+    _wardrobe_spec = importlib.util.spec_from_file_location("simlife_wardrobe", Path(__file__).with_name("wardrobe.py"))
     _wardrobe = importlib.util.module_from_spec(_wardrobe_spec)
     _wardrobe_spec.loader.exec_module(_wardrobe)
     appearance_context = _wardrobe.appearance_context
+
+
+# 没有具体房间的"在家"写法（和 wardrobe 的判断一致；本模块会被按文件路径直接加载，不从 travel 导入）
+BARE_HOME_LOCATIONS = {"家", "家里", "家中", "在家", "自己家", "宅家", "住宅"}
 
 
 @lru_cache(maxsize=1)
@@ -54,7 +58,9 @@ def building_prompt() -> str:
     return "\n".join(lines)
 
 
-def environment_context(location: str, now: datetime, weather=None, activity: str = "", state: str = "", *, timeline=None, outfit=None) -> str:
+def environment_context(
+    location: str, now: datetime, weather=None, activity: str = "", state: str = "", *, timeline=None, outfit=None, compact: bool = False
+) -> str:
     """Describe the character's actual environment and visual clothing.
 
     Args:
@@ -65,6 +71,8 @@ def environment_context(location: str, now: datetime, weather=None, activity: st
         state: Current timeline state used for sleep clothing.
         timeline: Today's schedule used to follow dressing transitions.
         outfit: Today's planned outfit; the actual clothing follows it.
+        compact: Chat replies: only the room and what is at hand, without the rendering
+            description (ceiling height, materials, stairs, window light) and UI wording.
 
     Returns:
         Concise context for ordinary, proactive and observer conversations.
@@ -80,8 +88,17 @@ def environment_context(location: str, now: datetime, weather=None, activity: st
         nearby = [i for i in furniture() if i.get("room") == name]
         # Mention furniture involved in the current activity first.
         nearby.sort(key=lambda i: 0 if i.get("name", "") in activity or any(str(a) in activity for a in i.get("actions", [])) else 1)
+        names = list(dict.fromkeys(i["name"] for i in nearby))  # 「画作、画作」 only once
+        if compact:
+            # 聊天里只要知道在哪、手边有什么；渲染用的层高/材质/窗光会被她拿去写景
+            lines.append(f"你在家里{floor}楼的{name}" + (f"，身边有{'、'.join(names[:3])}" if names else "") + "。")
+            if name == "露台":
+                lines.append("露台没有屋顶，日晒、风和雨雪都直接感受得到。")
+            elif name == "阳台":
+                lines.append("阳台有遮檐、外侧是栏杆，风雨听得见，雨可能飘进外缘。")
+            return "\n".join(lines)
         lines.append(f"你在自家{floor}楼·{name}，层高约3米。{room['description']}。")
-        lines.append("身边设施：" + "、".join(i["name"] for i in nearby[:7]) + "。")
+        lines.append("身边设施：" + "、".join(names[:7]) + "。")
         lines.append("家具以暖木、奶油白与浅绿为主；木纹、布艺缝线、金属把手和玻璃反光清晰可见。")
         lines.append("去另一层需经过木楼梯；一楼是起居餐厨区，二楼是休息创作区。")
         if name == "露台":
@@ -95,9 +112,17 @@ def environment_context(location: str, now: datetime, weather=None, activity: st
         candidates = world().get("scenes", [])
         scene = next((s for s in candidates if s.get("name") and s["name"] in str(location)), None)
         if scene:
+            if compact:
+                lines.append(f"你在{location}。")
+                return "\n".join(lines)
             lines.append(f"你在{location}。{scene.get('description', '')}。")
             lines.append(scene.get("weather_notes", "结合时间和天气感知环境。"))
+        elif str(location or "").strip() in BARE_HOME_LOCATIONS:
+            # 只写了"家"没写房间：她确实在家，别再叫她"不要假定自己在家"
+            lines.append("你在自己家里（没具体到哪个房间），按当前活动判断身处哪个房间。")
         else:
             lines.append(f"你当前在{location or '未说明的地点'}；结合当前活动感知周围环境，不要凭空假定自己在家。")
+    if compact:
+        return "\n".join(lines)
     lines.append("自然利用这些环境细节回应，不要复述清单；界面预览不代表你实际移动了位置。")
     return "\n".join(lines)

@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "sessions": {
+    "aiocqhttp:FriendMessage:10001": {
+      "date": "2026-11-13",
+      "persona_id": "小雨",
+      "daily_budget": 3,
+      "sent_count": 2,
+      "unanswered_count": 0,
+      "last_user_message_at": "2026-11-13T20:30:00+08:00",
+      "last_proactive_at": "2026-11-13T18:40:00+08:00",
+      "sleep_drawn": true,
+      "sleep_selected": false
+    },
+    "aiocqhttp:GroupMessage:20002": {
+      "date": "2026-11-13",
+      "persona_id": "小雨",
+      "daily_budget": 1,
+      "sent_count": 1,
+      "unanswered_count": 0,
+      "last_user_message_at": "2026-11-13T22:50:00+08:00",
+      "last_proactive_at": "2026-11-13T20:30:00+08:00",
+      "sleep_drawn": true,
+      "sleep_selected": false
+    }
+  }
+}

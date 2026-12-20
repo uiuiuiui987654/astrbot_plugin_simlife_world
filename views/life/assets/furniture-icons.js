@@ -122,6 +122,16 @@
     var id = item && item.id != null ? String(item.id) : '', m = MAP[id];
     if (!m) return '';
     var fn = A[Array.isArray(m) ? m[0] : m], art = Array.isArray(m) ? fn(m[1], m[2]) : fn();
+    // she changed what this frame shows: draw that instead of the picture it came with
+    var H = root.SimLifeHomeArt;
+    if (item.art && H) {
+      var easel = Array.isArray(m) && m[0] === 'canvas';
+      art = easel
+        ? shadow(48, 24) + l('M34 14L24 66M62 14L72 66M48 8V58', C.woodD, 2.4) + r(28, 40, 40, 3, C.woodD, 1, '') + r(28, 10, 40, 30, C.woodD, 1.5) + H.svg(item.art, 30, 12, 36, 26, id)
+        : shadow(48, 26) + r(22, 8, 52, 48, C.woodD, 1.5) + H.svg(item.art, 24, 10, 48, 44, id);
+    }
+    var F = root.SimLifeHomeFinish;
+    if (F && item.finish) art += F.swatch(item.finish, 92, 62, 11);
     return '<svg class="item-illustration" viewBox="-16 -12 128 97" aria-hidden="true" focusable="false">' + art + '</svg>';
   }
   root.FurnitureIcons = { draw: draw, has: function (id) { return !!MAP[id]; } };

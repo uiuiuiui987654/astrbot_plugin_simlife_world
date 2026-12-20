@@ -21,7 +21,7 @@
   // Garage bays (room plan units, nose north): A1 jeep, A2 the family car, A3 sports car. Shared by plan + close-up.
   S.garageBays = [{x:90,type:'jeep',paint:'#6f7f5c',label:'吉普'},{x:220,type:'sedan',paint:'#eef2ef',label:'白色小车',home:true},{x:350,type:'sports',paint:'#c8423a',label:'跑车'}];
   S.garageOut = function(type){
-    var g=root.VirtualLifeGarage||{};
+    var g=root.SimLifeGarage||{};
     var carType=String(type||'');
     var carId=carType==='jeep'?'car_jeep':carType==='sports'?'car_sports':'car_white';
     var vehicles=g.vehicles||[];
@@ -58,7 +58,7 @@
   S.badge = function(e) { return '<div class="environment-badge">'+esc({night:'夜晚',dawn:'晨光',day:'日间',dusk:'黄昏'}[e.band])+' · '+esc(e.condition)+'</div>'; };
   function defs(id,e) {
     function gradient(n,a,b) { return '<linearGradient id="'+id+n+'" x2="0.8" y2="1"><stop stop-color="'+a+'"/><stop offset="1" stop-color="'+b+'"/></linearGradient>'; }
-    return '<defs>'+gradient('wood','#c5a482','#967353')+gradient('woodTop','#e4c8a3','#bb9770')+gradient('metal','#eef0dc','#91aaa0')+gradient('fabric','#d8c6d8','#aa91ad')+gradient('sage','#b6c9a7','#849e7b')+gradient('cream','#fff8e7','#dccdb3')+gradient('porcelain','#f2f7e9','#9bb7b6')+gradient('glass','#a0c6d0','#4c7385')+gradient('sky',e.sky[0],e.sky[1])+
+    return '<defs>'+gradient('wood','#dda66c','#985837')+gradient('woodTop','#f6d69c','#c48b56')+gradient('metal','#eef0dc','#91aaa0')+gradient('fabric','#d8c6d8','#aa91ad')+gradient('sage','#a0d6b7','#539880')+gradient('cream','#fff8e7','#dccdb3')+gradient('porcelain','#f2f7e9','#9bb7b6')+gradient('glass','#a0c6d0','#4c7385')+gradient('sky',e.sky[0],e.sky[1])+
       '<radialGradient id="'+id+'warm"><stop stop-color="#ffcf7f" stop-opacity=".62"/><stop offset="1" stop-color="#ffcf7f" stop-opacity="0"/></radialGradient>'+
       '<pattern id="'+id+'planks" width="66" height="22" patternUnits="userSpaceOnUse">'+rect(0,0,66,22,'#c4aa8a')+line(0,21,66,21,'#a68e71',.7)+line(33,0,33,21,'#b69d7e',.6)+path('M4 7Q17 5 29 8M39 16Q51 18 62 15','none','stroke="#d4ad7f" opacity=".27"')+'</pattern>'+
       '<pattern id="'+id+'tiles" width="22" height="22" patternUnits="userSpaceOnUse">'+rect(0,0,22,22,'#9eb9b1')+rect(1,1,20,20,'#d5e0ce',1)+path('M2 20L20 2','none','stroke="#f2edcf" stroke-opacity=".13"')+'</pattern>'+
@@ -176,12 +176,12 @@
         b.push(hit(item,root.InteriorLayout.planArtwork(item,type,id,e),'translate('+(r.x+p[0])+' '+(r.y+p[1])+')',floor===2&&item.id==='stairs'?'data-stair-floor="1"':''));
       });
       if(e.dark) b.push('<g pointer-events="none">'+ellipse(r.x+r.w*.6,r.y+r.h*.5,r.w*.48,r.h*.45,'url(#'+id+'warm)')+'</g>');
-      b.push('<g pointer-events="none">'+rect(r.x+7,r.y+6,Math.max(48,r.name.length*13+15),23,'#566c51e6',5)+text(r.x+15,r.y+22,r.name,12,'#f5e8cf','font-weight="600"')+'</g>');
+      b.push('<g pointer-events="none">'+rect(r.x+7,r.y+5,r.name.length*17+18,26,'#254d41ed',7)+text(r.x+16,r.y+24,r.name,16,'#fff9e7','font-weight="600"')+'</g>');
       if(now&&now.kind==='home'&&now.room===r.name)b.push(rect(r.x-2,r.y-2,r.w+4,r.h+4,'none',5,'stroke="#8da37a" stroke-width="2.5" class="current-room-outline" pointer-events="none"'));
-      if(outdoor)b.push(text(r.x+67,r.y+21,r.name==='阳台'?'开放 · 遮檐':'开放 · 无顶',7,'#d5dec7'));
+      if(outdoor)b.push(text(r.x+66,r.y+22,r.name==='阳台'?'遮檐':'露天',12,'#254d41'));
       if(op)b.push('<g class="plan-openings" pointer-events="none">'+planOpenings(r,op)+'</g>');
     });
-    b.push('<g pointer-events="none">'+text(34,PH-9,'VIRTUAL LIFE  /  '+floor+'F',8,'#d7caa9','letter-spacing="2"')+text(PW-185,PH-9,'光影随时间与天气变化',8,'#c0d1c5')+'</g>');
+    b.push('<g pointer-events="none">'+text(34,PH-9,'SIMLIFE WORLD  /  '+floor+'F',8,'#d7caa9','letter-spacing="2"')+text(PW-185,PH-9,'光影随时间与天气变化',8,'#c0d1c5')+'</g>');
     return b.join('');
   };
   // 1F garage plan: concrete slab, bay lines, roll-up doors on the street side, workbench / shelving, plan-view cars.
@@ -207,14 +207,48 @@
   }
   // 2F: the garage below is a flat roof with gravel, parapet, skylight and an outdoor AC unit.
   // Site around the house: west side garden above the garage, front lawn with the path from the front door.
+  // Layered crowns, flowers and a kitchen garden. Keep the paths and garage clear.
+  function treeTop(x,y,r,fruit) {
+    var b=[ellipse(x+5,y+8,r*1.04,r*.94,'#304e402f'),circle(x,y+2,r,'#3b7861')];
+    for(var i=0;i<7;i++){
+      var a=i*Math.PI*2/7,dx=Math.cos(a)*r*.61,dy=Math.sin(a)*r*.57;
+      b.push(circle(x+dx,y+dy,r*.46,dy>0?'#508c65':'#71a96b'));
+    }
+    b.push(circle(x-r*.1,y-r*.13,r*.75,'#70ab6a'),circle(x-r*.25,y-r*.36,r*.46,'#96c26e'));
+    for(var j=0;j<6;j++){
+      var angle=j*Math.PI/3,xx=x+Math.cos(angle)*r*.64,yy=y+Math.sin(angle)*r*.58;
+      b.push(ellipse(xx,yy,r*.13,r*.07,'#b6d77d'));
+      if(fruit && j%2===0)b.push(circle(xx+3,yy+3,r*.13,'#ffbb57'),circle(xx+2,yy+1,r*.05,'#fff2a3'));
+    }
+    return b.join('');
+  }
+  function garden(x,y){
+    var b=[rect(x+3,y+5,150,90,'#37583740',8),rect(x,y,150,90,'#a57047',8),
+      rect(x+3,y+3,144,84,'#e5b475',6),rect(x+7,y+7,136,76,'#835844',4)];
+    for(var r=0;r<3;r++){
+      b.push(rect(x+9,y+10+r*24,132,20,'#a57150',6));
+      for(var c=0;c<6;c++){
+        var xx=x+20+c*22,yy=y+20+r*24;
+        b.push(circle(xx,yy+2,9,'#64493777'),ellipse(xx-4,yy,6,4,'#699c52'),
+          ellipse(xx+4,yy-1,6,4,'#a5c955'),ellipse(xx,yy-3,4,6,'#7caf4e'),
+          circle(xx,yy+2,4,['#ffb052','#f17146','#d6e698'][r]));
+      }
+    }
+    return b.join('');
+  }
   function yardArt(floor){var b=['<g class="front-yard" pointer-events="none">'],PH=PH_(),PW=PW_();
     // street along the bottom edge: sidewalk, curb, asphalt with a dashed centre line
     var G=S.garagePlanRect,RY=PH-128,RB=PH-24,dwx=G.x+6,dww=G.w-12,gy=G.y+G.h,hx=G.x+G.w;
     b.push(rect(hx-4,660,PW-hx-18,RY-664,'#9fb497',4));
-    for(var i=0;i<12;i++)b.push(circle(hx+20+((i*137)%(PW-hx-60)),676+((i*71)%Math.max(8,RY-700)),7+(i%3)*3,i%2?'#8aa483':'#93ac8b'));
-    // small kitchen garden and trees on the strip above the garage
-    b.push(rect(G.x+20,G.y-112,150,90,'#8a6d55',4));for(var r=0;r<4;r++)for(var c=0;c<6;c++)b.push(circle(G.x+34+c*24,G.y-96+r*20,6,r%2?'#8fbf6f':'#a7c97f'));
-    [[G.x+60,G.y-200,34],[G.x+190,G.y-190,28],[G.x+205,G.y-70,20]].forEach(function(q){b.push(circle(q[0]+4,q[1]+5,q[2],'#4c6a4a55'),circle(q[0],q[1],q[2],'#7f9f72'),circle(q[0]-q[2]*.3,q[1]-q[2]*.3,q[2]*.55,'#95b386'));});
+    for(var i=0;i<15;i++){
+      var bx=hx+33+i*51,by=685+(i%2)*8;
+      if(bx>PW-45 || (bx>620&&bx<730))continue;
+      b.push(treeTop(bx,by,13+i%3*2,i%3===0),
+        circle(bx-20,by+6,3,'#fff5db'),circle(bx-15,by+11,3,'#ef9871'));
+    }
+    b.push(garden(G.x+20,G.y-112),treeTop(G.x+62,G.y-194,41,true),
+      treeTop(G.x+183,G.y-193,35,false),treeTop(G.x+204,G.y-70,23,true));
+    for(var f=0;f<5;f++)b.push(circle(G.x+38+f*24,G.y-126,4,f%2?'#fff5da':'#ee9074'));
     b.push(rect(22,RY,PW-44,RB-RY,'#73787a',0),rect(22,RY,PW-44,18,'#d9d0bd',0),line(22,RY+18,PW-22,RY+18,'#b9b1a1',3));
     for(var sw=30;sw<PW-30;sw+=36)b.push(line(sw,RY+1,sw,RY+17,'#c7bea9',1));
     for(var dx=40;dx<PW-60;dx+=70)b.push(rect(dx,(RY+18+RB)/2-2,38,4,'#efe2b4',1));
@@ -253,7 +287,7 @@
     if(room==='阳台')weather=weather.replace(/weather-layer /g,'weather-layer covered-weather ');
     var style='--window-clip:polygon('+windowPoints+');';
     var look=appearance||{},name=esc(room);
-    return '<div class="room-scene studio-close projected-room'+S.classes(e)+(open?' open-air-room':'')+'" data-room="'+name+'" style="'+style+'"><div class="room-canvas"><svg class="room-artwork" viewBox="0 0 600 440" preserveAspectRatio="xMidYMid meet" role="img" aria-label="'+name+'同一布局的立体近景">'+defs(id,e)+result.artwork+'</svg>'+weather+'</div><div class="room-label">'+name+'<small>'+S.floorFor(room)+'F · '+esc(now&&now.activity||'自由时间')+'</small></div><div class="appearance-badge">'+esc(look.name||'白紫日常装')+'</div>'+S.badge(e)+'<div class="room-view-controls" role="group" aria-label="室内视图缩放"><button type="button" data-room-view="out" aria-label="缩小室内视图">−</button><output class="room-zoom-value" aria-live="polite">160%</output><button type="button" data-room-view="in" aria-label="放大室内视图">+</button><button type="button" data-room-view="reset" aria-label="显示完整房间">全景</button></div></div>';
+    return '<div class="room-scene studio-close projected-room'+S.classes(e)+(open?' open-air-room':'')+'" data-room="'+name+'" style="'+style+'"><div class="room-canvas"><svg class="room-artwork" viewBox="0 0 600 440" preserveAspectRatio="xMidYMid meet" role="img" aria-label="'+name+'同一布局的立体近景">'+defs(id,e)+result.artwork+'</svg>'+weather+'</div><div class="room-label">'+name+'<small>'+S.floorFor(room)+'F · '+esc(now&&now.activity||'自由时间')+'</small></div><div class="appearance-badge">'+esc(look.name||'白紫日常装')+'</div>'+S.badge(e)+'<div class="room-view-controls" role="group" aria-label="室内视图缩放"><button type="button" data-room-view="out" aria-label="缩小室内视图">−</button><output class="room-zoom-value" aria-live="polite">120%</output><button type="button" data-room-view="in" aria-label="放大室内视图">+</button><button type="button" data-room-view="reset" aria-label="显示完整房间">全景</button></div></div>';
   };
   S.precipitation = function(e,windowOnly) {
     var b=[], count=e.weather==='storm'?42:e.weather==='rain'?25:e.weather==='snow'?30:0;

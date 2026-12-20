@@ -8,7 +8,7 @@ import random
 import re
 import time
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from datetime import time as dt_time
 from pathlib import Path
 
@@ -21,13 +21,16 @@ from . import (
     garage,
     goods,
     health_journal,
+    her_name,
     item_effects,
     life_state,
+    models,
     money,
     mood_history,
     world_events,
 )
 from .jsonio import atomic_write_json, synchronized
+from .timeutil import parse as parse_saved_time
 
 logger = logging.getLogger("astrbot")
 
@@ -42,48 +45,8 @@ def find_food_catalog_path(plans_path: Path) -> Path:
     return CORE_DIR / "food_catalog.json"
 
 
-SEASON_WEATHER_POOLS = {
-    "春": ("晴朗", "多云", "微风", "小雨", "阴天"),
-    "夏": ("晴朗", "闷热", "雷阵雨", "多云", "微风"),
-    "秋": ("晴朗", "凉爽", "多云", "微风", "小雨"),
-    "冬": ("晴朗", "阴天", "大风", "寒冷", "小雨"),
-}
-
-SEASON_TEMPERATURES = {
-    "春": (12, 22),
-    "夏": (24, 33),
-    "秋": (15, 24),
-    "冬": (3, 12),
-}
-
-WEATHER_TEMP_DELTAS = {
-    "晴朗": (1, 2),
-    "多云": (0, 0),
-    "阴天": (-1, 0),
-    "小雨": (-2, -1),
-    "雷阵雨": (-2, 0),
-    "大风": (-3, -1),
-    "寒冷": (-4, -2),
-    "闷热": (2, 3),
-    "微风": (0, 1),
-    "凉爽": (-1, 0),
-}
-
-WEATHER_DESCRIPTIONS = {
-    "晴朗": "阳光充足，适合外出",
-    "多云": "云量较多，光线柔和",
-    "阴天": "天色偏灰，体感偏凉",
-    "小雨": "有间歇小雨，出门记得带伞",
-    "雷阵雨": "午后可能有雷阵雨，尽量减少户外停留",
-    "大风": "风力较大，注意保暖",
-    "寒冷": "气温偏低，注意保暖",
-    "闷热": "湿度较高，体感闷热",
-    "微风": "有微风，体感舒适",
-    "凉爽": "天气凉爽，体感舒适",
-}
-
-
 def default_weather(date_text: str) -> dict:
+    """The weather a day gets when its plan has none (same as the schedule generator uses)."""
     try:
         target = date.fromisoformat(str(date_text or ""))
     except ValueError:
@@ -93,29 +56,7 @@ def default_weather(date_text: str) -> dict:
             "temperature_high": None,
             "description": "",
         }
-    month = target.month
-    season = (
-        "春"
-        if month in (3, 4, 5)
-        else "夏"
-        if month in (6, 7, 8)
-        else "秋"
-        if month in (9, 10, 11)
-        else "冬"
-    )
-    pool = SEASON_WEATHER_POOLS[season]
-    condition = pool[target.toordinal() % len(pool)]
-    low, high = SEASON_TEMPERATURES[season]
-    low_delta, high_delta = WEATHER_TEMP_DELTAS.get(condition, (0, 0))
-    low += low_delta
-    high += high_delta
-    low = min(low, high)
-    return {
-        "condition": condition,
-        "temperature_low": low,
-        "temperature_high": high,
-        "description": WEATHER_DESCRIPTIONS.get(condition, ""),
-    }
+    return models.weather_for_date(target).to_dict()
 
 
 ROOM_FLOORS = {
@@ -203,6 +144,7 @@ def load_home_items(
     persona: str | None = None,
     *,
     apply_overrides: bool = True,
+    now: datetime | None = None,
 ) -> tuple[list[dict], str]:
     path = find_home_items_path(plans_path)
     if path is None:
@@ -218,7 +160,7 @@ def load_home_items(
 
         target = str(persona or "").strip() or active_persona(plans_path)
         if target:
-            items = home_decor.apply_items(items, plans_path.parent, target)
+            items = home_decor.apply_items(items, plans_path.parent, target, now)
     return items, str(path)
 
 
@@ -339,14 +281,14 @@ def load_fridge(plans_path: Path) -> dict:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {"ingredients": [], "updated_at": "", "source": "virtual_life"}
+        return {"ingredients": [], "updated_at": "", "source": "simlife"}
     ingredients = payload.get("ingredients", []) if isinstance(payload, dict) else []
     return {
         "ingredients": [item for item in ingredients if isinstance(item, dict)],
         "updated_at": str(payload.get("updated_at") or "")
         if isinstance(payload, dict)
         else "",
-        "source": "virtual_life",
+        "source": "simlife",
     }
 
 
@@ -460,21 +402,30 @@ def save_wishes(plans_path: Path, wishes: list[dict]) -> None:
 
 
 PENDING_ACTION_STALE_SECONDS = 7200
+LIFE_HISTORY_DAYS = 14  # 身体状态计算看前几天的日程（7 天 / 14 天的判断）
 
 
 def pending_actions_path(plans_path: Path) -> Path:
     return plans_path.parent / "home_pending_actions.json"
 
 
+class PendingActionDataError(OSError):
+    """An existing pending-action file could not be read safely."""
+
+
 def _load_pending_actions_raw(plans_path: Path) -> list[dict]:
     try:
         payload = json.loads(
-            pending_actions_path(plans_path).read_text(encoding="utf-8")
+            pending_actions_path(plans_path).read_text(encoding="utf-8-sig")
         )
-    except (OSError, json.JSONDecodeError):
+    except FileNotFoundError:
         return []
-    actions = payload.get("actions", []) if isinstance(payload, dict) else []
-    return [action for action in actions if isinstance(action, dict)]
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise PendingActionDataError("暂时无法读取待处理记录，请稍后重试或从备份恢复") from exc
+    actions = payload.get("actions") if isinstance(payload, dict) else None
+    if not isinstance(actions, list) or any(not isinstance(action, dict) for action in actions):
+        raise PendingActionDataError("待处理记录格式异常，请检查数据文件或从备份恢复")
+    return actions
 
 
 def _save_pending_actions_raw(plans_path: Path, actions: list[dict]) -> None:
@@ -516,6 +467,7 @@ def queue_pending_action(
     kind: str = "gift",
     amount: float = 0.0,
     reason: str = "",
+    goal_id: str = "",
     now: datetime | None = None,
 ) -> dict:
     moment = now or datetime.now()
@@ -527,7 +479,8 @@ def queue_pending_action(
             str(action.get("status") or "pending") == "pending"
             and str(action.get("persona") or "") == str(persona)
             and (
-                str(action.get("source") or "") == str(source)
+                (kind == "wish" and action.get("kind") == "wish")
+                or str(action.get("source") or "") == str(source)
                 or str(action.get("label") or "") == str(label)
             )
         )
@@ -543,9 +496,55 @@ def queue_pending_action(
         "created_at": moment.isoformat(timespec="seconds"),
         "status": "pending",
     }
+    if goal_id:
+        action["goal_id"] = goal_id
     actions.append(action)
     _save_pending_actions_raw(plans_path, actions)
     return action
+
+
+@synchronized
+def queue_goal_wish(plans_path: Path, persona: str, *, now: datetime, automatic: bool = False) -> dict:
+    """Queue only the current goal, replacing any wish for an earlier goal."""
+    data_dir = plans_path.parent
+    goal = money.snapshot(data_dir, persona, limit=1)["goal"]
+    if not goal:
+        return {"ok": False, "error": "你还没有存款目标。"}
+    if goal["fulfilled"]:
+        return {"ok": False, "error": "这个愿望已经实现过了。"}
+    if not goal["achieved"]:
+        return {
+            "ok": False,
+            "error": (
+                f"还没攒够，当前 {money.format_money(goal['progress'])}，"
+                f"还差 {money.format_money(goal['remaining'])} 元。"
+            ),
+        }
+    pending = load_pending_actions(plans_path, persona)
+    if any(action.get("kind") == "wish" and money.wish_matches_goal(action, goal) for action in pending):
+        return {"ok": True, "queued": False}
+    if automatic:
+        requested = parse_saved_time(goal["requested_at"], now)
+        if requested is not None and now - requested < timedelta(hours=12):
+            return {"ok": True, "queued": False}
+    name = her_name.get()
+    reason = goal["wish"] or f"攒钱买{goal['name']}"
+    queue_pending_action(
+        plans_path,
+        persona=persona,
+        label=f"实现{name}的愿望：{goal['name']}",
+        source=f"{name}攒够了 {money.format_money(goal['target'])} 元，想让你实现：{reason}",
+        kind="wish",
+        amount=goal["target"],
+        reason=reason,
+        goal_id=goal["id"],
+        now=now,
+    )
+    try:
+        money.mark_goal_requested(data_dir, persona, at=now)
+    except (OSError, ValueError, TypeError):
+        logger.warning("[模拟人生] 愿望已入队，但请求时间保存失败", exc_info=True)
+    return {"ok": True, "queued": True, "reason": reason, "name": goal["name"]}
 
 
 @synchronized
@@ -606,6 +605,18 @@ def interaction_responses_dir(plans_path: Path) -> Path:
     return interaction_dir(plans_path) / "responses"
 
 
+def interaction_was_queued(plans_path: Path, request_id: str) -> bool:
+    """Check in processing order as the worker can move an accepted request."""
+    filename = f"{request_id}.json"
+    requests = interaction_requests_dir(plans_path)
+    return (
+        (requests / filename).is_file()
+        or (requests / ".processing" / filename).is_file()
+        or (interaction_responses_dir(plans_path) / filename).is_file()
+        or (interaction_dir(plans_path) / "handled" / f"{request_id}.done").is_file()
+    )
+
+
 def build_interaction_request(
     plans_path: Path, payload: dict, *, now: datetime | None = None
 ) -> dict:
@@ -633,6 +644,7 @@ def build_interaction_request(
         "id": "it-" + uuid.uuid4().hex,
         "created_at": (now or datetime.now()).isoformat(timespec="seconds"),
         "kind": kind,
+        "previous_chat": str(payload.get("previous_chat") or "")[:84],
         "item_id": item_id,
         "item_name": str(
             (item or {}).get("name") or payload_item_name or ""
@@ -821,6 +833,33 @@ def upcoming_items(plan: dict | None, now: datetime, limit: int = 3) -> list[dic
     return result[:limit]
 
 
+HOME_PLACE_PREFIX_RE = re.compile(
+    r"^(?:家里|家中|自家|自己|家|我|她|一楼|二楼|1楼|2楼|1F|2F|楼上|楼下|房间|的|[·・•\s-]|"
+    + "|".join(re.escape(name) for name in HOME_ROOM_NAMES)
+    + r")*$"
+)
+# 房间词后面跟着这些，说明是外面的店（露台酒吧、车库咖啡、露台餐厅）
+OUTSIDE_PLACE_SUFFIX_WORDS = ("酒吧", "咖啡", "店", "馆", "吧", "餐", "厅", "中心", "广场", "商场", "酒店")
+
+
+def _home_word_in(location: str, word: str) -> bool:
+    """``word`` 在地点里指自己家的房间：前面只能是家/楼层这类词，后面不能是店名。
+
+    「一楼·餐厅」「卧室床上」「家里的客厅」算在家；「西餐厅」「公司附近的餐厅」
+    「露台酒吧」「商场洗手间」不算。
+    """
+    start = location.find(word)
+    while start >= 0:
+        before = location[:start]
+        after = location[start + len(word):]
+        if HOME_PLACE_PREFIX_RE.match(before) and not any(
+            token in after for token in OUTSIDE_PLACE_SUFFIX_WORDS
+        ):
+            return True
+        start = location.find(word, start + 1)
+    return False
+
+
 def room_for_item(item: dict | None) -> str | None:
     if not item:
         return None
@@ -829,10 +868,10 @@ def room_for_item(item: dict | None) -> str | None:
         return None
     activity = str(item.get("activity") or "")
     for name in HOME_ROOM_NAMES:
-        if name in location:
+        if _home_word_in(location, name):
             return name
     for alias, room in ROOM_ALIASES.items():
-        if alias in location:
+        if _home_word_in(location, alias):
             return room
     if location in ("家", "家里", "家中", ""):
         for alias, room in ROOM_ALIASES.items():
@@ -889,23 +928,31 @@ def scene_key_for(item: dict | None) -> str:
     ]:
         if any(word in location for word in words):
             return scene_key
-    if any(word in location for word in TRAVEL_AIRPORT_WORDS):
+    def has(words: tuple[str, ...]) -> bool:
+        # 单字（山/峰/站/塔/佛/港）只在旅行城市里算：中山公园、山姆超市、加油站、佛山都不是
+        return any(
+            word in location
+            for word in words
+            if city or word not in TRAVEL_SINGLE_CHAR_WORDS
+        )
+
+    if has(TRAVEL_AIRPORT_WORDS):
         return "airport"
-    if any(word in location for word in TRAVEL_STATION_WORDS):
+    if has(TRAVEL_STATION_WORDS):
         return "station"
-    if any(word in location for word in TRAVEL_HOTEL_WORDS):
+    if has(TRAVEL_HOTEL_WORDS):
         return "hotel"
     if "夜市" in location:
         return "nightmarket"
-    if any(word in location for word in TRAVEL_TEMPLE_WORDS):
+    if has(TRAVEL_TEMPLE_WORDS):
         return "temple"
-    if any(word in location for word in TRAVEL_ONSEN_WORDS):
+    if has(TRAVEL_ONSEN_WORDS):
         return "onsen"
-    if any(word in location for word in TRAVEL_HARBOR_WORDS):
+    if has(TRAVEL_HARBOR_WORDS):
         return "harbor"
-    if any(word in location for word in TRAVEL_IZAKAYA_WORDS):
+    if has(TRAVEL_IZAKAYA_WORDS):
         return "izakaya"
-    if any(word in location for word in TRAVEL_MOUNTAIN_WORDS):
+    if has(TRAVEL_MOUNTAIN_WORDS):
         return "mountain"
     if city:
         return "travel"
@@ -975,9 +1022,10 @@ def _bookshelf(
 ) -> list[dict]:
     shelf: list[dict] = []
     seen: set[str] = set()
+    catalog = books.load_books() if possessions else []
     for item in possessions or []:
         book = books.find_book(
-            str(item.get("book_id") or item.get("name") or "")
+            str(item.get("book_id") or item.get("name") or ""), catalog=catalog
         )
         if book is None:
             continue
@@ -1002,6 +1050,17 @@ def _bookshelf(
     return shelf
 
 
+def _home_revision(data_dir: Path, persona: str, now: datetime) -> str:
+    """Moves when the house changed (a picture swapped, a piece moved), so the panel re-reads it."""
+    try:
+        from . import home_decor
+
+        return home_decor.revision(data_dir, persona, now)
+    except Exception:
+        logger.debug("[模拟人生] 读取家居变更版本失败", exc_info=True)
+        return ""
+
+
 def build_state(
     plans_path: Path,
     persona: str | None = None,
@@ -1014,8 +1073,10 @@ def build_state(
     try:
         plans = load_plans(plans_path)
     except (OSError, ValueError, TypeError):
-        error = "日程暂不可用，请先生成虚拟日程"
+        error = "日程暂不可用，请先生成日程"
     now = now or datetime.now()
+    # 预览时间只用于展示；会落盘的结算（设备自动关、外卖送达、车回库）必须用真实时间
+    real_now = now
     today = now.date()
     plan, personas = select_plan(plans, persona, today)
     if preview_time:
@@ -1040,24 +1101,31 @@ def build_state(
     if not str(weather.get("condition") or "").strip():
         weather = default_weather(plan_date(plan) if plan else today.isoformat())
     try:
-        furniture_states = furniture_state.live_states(plans_path, now=now)
+        furniture_states = furniture_state.live_states(plans_path, now=real_now)
         history_plans = []
         if plan:
             current_day = str((plan or {}).get("date") or "")
             current_persona = str((plan or {}).get("persona_id") or "")
+            # 7 天 / 14 天的身体判断要看前 14 天，按日期取，缺天时也不会拿到更早的
+            try:
+                earliest = (
+                    date.fromisoformat(current_day) - timedelta(days=LIFE_HISTORY_DAYS)
+                ).isoformat()
+            except ValueError:
+                earliest = ""
             history_plans = sorted(
                 (
                     value
                     for value in plans.values()
                     if isinstance(value, dict)
-                    and str(value.get("date") or "") < current_day
+                    and earliest <= str(value.get("date") or "") < current_day
                     and (
                         not current_persona
                         or str(value.get("persona_id") or "") == current_persona
                     )
                 ),
                 key=lambda value: str(value.get("date") or ""),
-            )[-3:]
+            )[-LIFE_HISTORY_DAYS:]
         needs = life_state.compute(
             plan,
             now,
@@ -1102,15 +1170,16 @@ def build_state(
                     now=now,
                 )
             except Exception:
-                logger.debug("[虚拟人生] build_state 出错，已忽略", exc_info=True)
+                logger.debug("[模拟人生] build_state 出错，已忽略", exc_info=True)
     except (OSError, TypeError, ValueError):
         needs = {}
     persona_id = plan_persona(plan) if plan else "未连接"
     try:
-        delivery.deliver_due(plans_path.parent, persona_id, now)
+        delivery.deliver_due(plans_path.parent, persona_id, real_now)
         deliveries = delivery.list_orders(plans_path.parent, persona_id)
     except (OSError, TypeError, ValueError):
         deliveries = []
+    wallet = money.snapshot(plans_path.parent, persona_id, limit=1, possession_limit=None)
     return {
         "ok": not error and plan is not None,
         "error": error,
@@ -1150,27 +1219,19 @@ def build_state(
             timeline=(plan or {}).get("timeline", []),
             outfit=outfit,
         ),
-        "money": money.snapshot(
-            plans_path.parent,
-            plan_persona(plan) if plan else "未连接",
-            limit=1,
-        ),
+        "money": wallet,
         "garage": garage.snapshot(
             plans_path.parent,
             plan_persona(plan) if plan else "未连接",
-            now=now,
+            now=real_now,
         ),
         "bookshelf": _bookshelf(
             plans_path,
             plan_persona(plan) if plan else "未连接",
-            money.snapshot(
-                plans_path.parent,
-                plan_persona(plan) if plan else "未连接",
-                limit=1,
-            ).get("possessions")
-            or [],
+            wallet.get("possessions") or [],
         ),
         "deliveries": deliveries,
+        "home_revision": _home_revision(plans_path.parent, persona_id, real_now),
         "affection": affection.snapshot(plans_path.parent, persona_id),
         "world_event": world_events.recent(
             plans_path.parent, persona_id, now.date().isoformat()
@@ -1233,6 +1294,8 @@ TRAVEL_MOUNTAIN_WORDS = (
     "山",
     "峰",
 )
+
+TRAVEL_SINGLE_CHAR_WORDS = frozenset({"山", "峰", "站", "塔", "佛", "港"})
 
 TRAVEL_IZAKAYA_WORDS = (
     "居酒屋",

@@ -92,17 +92,17 @@
       out.push(localRound(1,0,z+21,2.4,3,h-21,1,wood),localRound(L-3.4,0,z+21,2.4,3,h-21,1,wood));
       out.push(localRound(1,0,z+29,L-2,4,Math.max(5,h-29),1.8,'#b8a9ba'));
     }else if(type==='sofa'||type==='rockingchair'){
-      var L=/E|W/.test(f)?d:w,D=/E|W/.test(f)?w:d,seatZ=19,parts=[];
+      var cinema=f==='N'&&type==='sofa',L=/E|W/.test(f)?d:w,D=/E|W/.test(f)?w:d,seatZ=19,parts=[];
       [[5,6],[L-9,6],[5,D-9],[L-9,D-9]].forEach(function(q){out.push(localRound(q[0],q[1],z,4,4,8,1.2,wood));});
-      out.push(localRound(1,1,z+7,L-2,D-2,12,5,'#b1a0ad'));
+      out.push(localRound(1,1,z+7,L-2,D-2,12,5,cinema?'#776190':'#437d72'));
       var n=type==='rockingchair'?1:L>110?3:2,cw=(L-16)/n;
-      parts.push({u:1,v:0,w:L-2,d:9,z:seatZ,h:Math.max(12,h-seatZ),color:'#baa9ba',r:4});
-      for(var i=0;i<n;i++)parts.push({u:8+i*cw,v:10,w:cw-1.4,d:D-13,z:seatZ,h:7,color:'#a9bda1',r:4,stitch:true});
-      parts.push({u:0,v:7,w:7,d:D-7,z:seatZ,h:14,color:'#c2afbe',r:3.3},{u:L-7,v:7,w:7,d:D-7,z:seatZ,h:14,color:'#c2afbe',r:3.3});
+      parts.push({u:1,v:0,w:L-2,d:9,z:seatZ,h:Math.max(12,h-seatZ),color:cinema?'#9682ac':'#529081',r:4});
+      for(var i=0;i<n;i++)parts.push({u:8+i*cw,v:10,w:cw-1.4,d:D-13,z:seatZ,h:7,color:cinema?'#c6addb':'#95cbb4',r:4,stitch:true});
+      parts.push({u:0,v:7,w:7,d:D-7,z:seatZ,h:14,color:cinema?'#aa8dc1':'#76ad98',r:3.3},{u:L-7,v:7,w:7,d:D-7,z:seatZ,h:14,color:cinema?'#aa8dc1':'#76ad98',r:3.3});
       parts.sort(function(q,r){var q1=local(q.u+q.w/2,q.v+q.d/2),r1=local(r.u+r.w/2,r.v+r.d/2);return q1[1]-r1[1]+(a.camera.a>0?r1[0]-q1[0]:q1[0]-r1[0])*.3;});
       parts.forEach(function(q){out.push(localRound(q.u,q.v,z+q.z,q.w,q.d,q.h,q.r,q.color));if(q.stitch)out.push(woven(q.u,q.v,z+q.z+q.h+.02,q.w,q.d,4),seam(q.u+2,q.v+2,z+q.z+q.h+.03,q.w-4,q.d-4,3));});
       var pw=Math.min(21,L*.23),pd=Math.min(17,D*.36);
-      [[10,'#f0e4c7'],[L-pw-11,'#cbaebb']].forEach(function(q){out.push(localRound(q[0],12,z+26,pw,pd,6,4,q[1]),woven(q[0],12,z+32.05,pw,pd,4),seam(q[0]+2,14,z+32.1,pw-4,pd-4,3));out.push(localTop(q[0]+pw/2,12+pd/2,z+32.15,'<path d="M-5-3Q0 3 5-3M-5 3Q0-3 5 3" fill="none" stroke="#fff4e2" stroke-opacity=".65" stroke-width=".7"/>'));});
+      [[10,'#edb357'],[L-pw-11,'#e68972']].forEach(function(q){out.push(localRound(q[0],12,z+26,pw,pd,6,4,q[1]),woven(q[0],12,z+32.05,pw,pd,4),seam(q[0]+2,14,z+32.1,pw-4,pd-4,3));out.push(localTop(q[0]+pw/2,12+pd/2,z+32.15,'<path d="M-5-3Q0 3 5-3M-5 3Q0-3 5 3" fill="none" stroke="#fff4e2" stroke-opacity=".65" stroke-width=".7"/>'));});
       if(n>1){var bw=cw*.4,bx=L*.47;out.push(localTop(bx,D*.44,z+26.2,rect(0,0,bw,D*.5,2,'#ddd0b5')));for(var t=2;t<bw;t+=3)out.push(localTop(bx+t,D*.44,z+26.3,'<path d="M0 1v'+(D*.5-2)+'" stroke="#f6edda" stroke-width=".7"/>'));out.push(woven(bx,D*.44,z+26.35,bw,D*.5,2));for(var edge=2;edge<bw;edge+=3)out.push(localTop(bx+edge,D*.94,z+26.3,'<path d="M0 0l1 2" stroke="#eee1c7" stroke-width=".7"/>'));}
     }else if(type==='bed'){
       out.push(rounded(x,y,z,w,6,44,2,wood));
@@ -116,11 +116,11 @@
         out.push(rounded(px,y+11,z+24,pw,20,4.5,5,'#efe3c7'));
         out.push(a.top(px+2,y+13,z+28.6,rect(0,0,pw-4,16,4,'none','stroke="#cbbd9f" stroke-width=".5" stroke-dasharray="2 1.2"')));
       }
-      out.push(rounded(x+4,y+38,z+24,w-8,d-43,3,3,'#bda4b3'));
+      out.push(rounded(x+4,y+38,z+24,w-8,d-43,3,3,'#61a391'));
       out.push(a.top(x+4,y+38,z+27.05,rect(0,0,w-8,d-43,3,'url(#close-weave)','opacity=".7"')));
-      out.push(a.top(x+5,y+38,z+27.1,rect(0,0,w-10,10,2,'#dfc9cd')));
+      out.push(a.top(x+5,y+38,z+27.1,rect(0,0,w-10,10,2,'#b4dec8')));
       for(var qx=15;qx<w-10;qx+=14)out.push(a.top(x+qx,y+51,z+27.2,'<path d="M0 0q-3 13 0 28t0 22" fill="none" stroke="#e4cfd8" stroke-width=".65"/>'));
-      out.push(a.top(x+6,y+d-30,z+27.25,rect(0,0,w-12,21,2,'#a5b69b')+rect(2,2,w-16,17,1,'none','stroke="#e2e8cd" stroke-width=".6" stroke-dasharray="2 1.3"')));
+      out.push(a.top(x+6,y+d-30,z+27.25,rect(0,0,w-12,21,2,'#e6aa56')+rect(2,2,w-16,17,1,'none','stroke="#e2e8cd" stroke-width=".6" stroke-dasharray="2 1.3"')));
       for(var fringe=9;fringe<w-8;fringe+=4)out.push(a.top(x+fringe,y+d-9,z+27.2,'<path d="M0 0v3" stroke="#dedec4" stroke-width=".8"/>'));
     }else{
       // Slender tapered legs and a softly bevelled top retain every support height.

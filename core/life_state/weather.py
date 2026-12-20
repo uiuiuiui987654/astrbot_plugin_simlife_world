@@ -69,12 +69,8 @@ def _weather_is_bad(plan: Any) -> bool:
         for word in ("雨", "雪", "雷", "暴", "台风", "寒", "霜", "冰", "雾")
     ):
         return True
-    for key in ("temp_low", "temperature_low", "temp_min", "low_temp"):
-        try:
-            return float(_weather_value(plan, key, 99)) < 8
-        except (TypeError, ValueError):
-            continue
-    return False
+    # 以前第一个键 temp_low 缺失时直接用默认 99 返回了，真正的 temperature_low 从没被看过
+    return _weather_low_temp(plan, 99.0) < 8
 
 
 def _temperature_swing(plan: Any) -> int:
@@ -142,10 +138,57 @@ HOME_WORDS = (
 )
 
 
+# 有屋顶的室内场景（world_layout 里的办公室、图书馆、商场等）：不晒太阳也不淋雨。
+# 食堂（开放式食堂亭）、车站、夜市、菜市场、杂货铺、老街、温泉这类半露天的地方不放进来。
+INDOOR_WORDS = (
+    "办公",
+    "公司",
+    "单位",
+    "图书馆",
+    "书店",
+    "美术馆",
+    "博物馆",
+    "电影院",
+    "影院",
+    "商场",
+    "超市",
+    "便利店",
+    "旅店",
+    "酒店",
+    "民宿",
+    "宾馆",
+    "面包店",
+    "花店",
+    "咖啡馆",
+    "小酒馆",
+    "健身房",
+    "健身室",
+    "机场",
+    "教室",
+    "医院",
+)
+
+
+def _segment_outdoors(location: str, state: str, activity: str) -> bool:
+    if state == "transit":
+        return True
+    if not location:
+        return any(
+            word in activity for word in ("通勤", "出门", "散步", "跑步", "逛街")
+        )
+    if any(word in location for word in HOME_WORDS):
+        return False
+    return not any(word in location for word in INDOOR_WORDS)
+
+
 def _weather_low_temp(plan: Any, default: float = 20.0) -> float:
-    for key in ("temperature_low", "temp_low", "low_temp"):
+    for key in ("temperature_low", "temp_low", "temp_min", "low_temp"):
+        # 缺这个键就看下一个，不能拿默认值直接返回（旧的 temp_low 等写法会被跳过）
+        value = _weather_value(plan, key, None)
+        if value is None or value == "":
+            continue
         try:
-            return float(_weather_value(plan, key, default))
+            return float(value)
         except (TypeError, ValueError):
             continue
     return default
@@ -153,8 +196,12 @@ def _weather_low_temp(plan: Any, default: float = 20.0) -> float:
 
 def _weather_high_temp(plan: Any, default: float = 20.0) -> float:
     for key in ("temperature_high", "temp_high", "high_temp"):
+        # 缺这个键就看下一个，不能拿默认值直接返回（旧的 temp_low 等写法会被跳过）
+        value = _weather_value(plan, key, None)
+        if value is None or value == "":
+            continue
         try:
-            return float(_weather_value(plan, key, default))
+            return float(value)
         except (TypeError, ValueError):
             continue
     return default
@@ -172,14 +219,7 @@ def _heat_exposure_minutes(plan: Any, now_minute: int) -> int:
         location = str(_item_get(item, "location", "") or "")
         state = str(_item_get(item, "state", "") or "")
         activity = str(_item_get(item, "activity", "") or "")
-        home = any(word in location for word in HOME_WORDS)
-        outdoors = bool(location) and not home
-        if state == "transit":
-            outdoors = True
-        elif not location and any(
-            word in activity for word in ("通勤", "出门", "散步", "跑步", "逛街")
-        ):
-            outdoors = True
+        outdoors = _segment_outdoors(location, state, activity)
         if not outdoors:
             continue
         overlap = min(end, now_minute, 17 * 60) - max(start, 10 * 60)
@@ -251,14 +291,7 @@ def _weather_exposure_minutes(plan: Any, now_minute: int) -> int:
         location = str(_item_get(item, "location", "") or "")
         state = str(_item_get(item, "state", "") or "")
         activity = str(_item_get(item, "activity", "") or "")
-        home = any(word in location for word in HOME_WORDS)
-        outdoors = bool(location) and not home
-        if state == "transit":
-            outdoors = True
-        elif not location and any(
-            word in activity for word in ("通勤", "出门", "散步", "跑步", "逛街")
-        ):
-            outdoors = True
+        outdoors = _segment_outdoors(location, state, activity)
         if outdoors:
             total += duration
     return total
@@ -342,14 +375,7 @@ def _outdoor_minutes(plan: Any, now_minute: int) -> int:
         location = str(_item_get(item, "location", "") or "")
         state = str(_item_get(item, "state", "") or "")
         activity = str(_item_get(item, "activity", "") or "")
-        home = any(word in location for word in HOME_WORDS)
-        outdoors = bool(location) and not home
-        if state == "transit":
-            outdoors = True
-        elif not location and any(
-            word in activity for word in ("通勤", "出门", "散步", "跑步", "逛街")
-        ):
-            outdoors = True
+        outdoors = _segment_outdoors(location, state, activity)
         if outdoors:
             total += duration
     return total
@@ -369,14 +395,7 @@ def _sunlight_minutes(plan: Any, now_minute: int) -> int:
         location = str(_item_get(item, "location", "") or "")
         state = str(_item_get(item, "state", "") or "")
         activity = str(_item_get(item, "activity", "") or "")
-        home = any(word in location for word in HOME_WORDS)
-        outdoors = bool(location) and not home
-        if state == "transit":
-            outdoors = True
-        elif not location and any(
-            word in activity for word in ("通勤", "出门", "散步", "跑步", "逛街")
-        ):
-            outdoors = True
+        outdoors = _segment_outdoors(location, state, activity)
         if not outdoors:
             continue
         overlap = min(end, daylight_end, now_minute) - max(start, daylight_start)

@@ -6,13 +6,48 @@
   function line(x,y,a,b,c,w){if(/^url\(/.test(c))c=/metal/.test(c)?'#bdcbb7':'#b39670';return '<path d="M'+x+' '+y+'L'+a+' '+b+'" fill="none" stroke="'+c+'" stroke-width="'+(w||1)+'"/>';}
   function oval(x,y,w,h,c){return '<ellipse cx="'+x+'" cy="'+y+'" rx="'+w+'" ry="'+h+'" fill="'+c+'"/>';}
   function surface(x,y,w,h,id){return rect(x,y,w,h,'url(#'+id+'wood)',3)+rect(x+2,y+2,w-4,h-4,'url(#'+id+'grain)',2)+line(x+3,y+h-3,x+w-3,y+h-3,'#ebcca0',1);}
-  function orientedSeat(w,d,face){
+  function orientedSeat(w,d,face,cinema){
     var sideways=/E|W/.test(face),L=sideways?d:w,D=sideways?w:d;
-    var body=rect(0,0,L,D,'url(#map-fabric)',5)+rect(5,10,L-10,D-15,'url(#map-sage)',3)+rect(3,1,L-6,10,'#a07e8a',3);
-    for(var i=1;i<3;i++)body+=line(L*i/3,13,L*i/3,D-6,'#e1dfc5',.7);
-    body+=rect(0,7,6,D-8,'#b998a2',2)+rect(L-6,7,6,D-8,'#b998a2',2);
+    var sofa=L>80, back=cinema?'#7f6a9e':'#39796f',seat=cinema?'#c6addb':'#8cc4ab';
+    var body=rect(0,0,L,D,back,6)+rect(2,1,L-4,D*.31,seat,5);
+    var count=sofa?3:1,step=(L-14)/count;
+    for(var i=0;i<count;i++){
+      var x=7+i*step;
+      body+=rect(x,D*.27,step-1,D*.66,seat,4)+rect(x+2,D*.29,step-5,D*.5,'#ffffff22',3);
+      body+=line(x+4,D*.87,x+step-5,D*.87,'#ecffe386',1.5);
+    }
+    body+=rect(1,6,7,D-8,seat,3)+rect(L-8,6,7,D-8,seat,3);
+    if(sofa)[20,L-20].forEach(function(x,k){
+      body+='<g transform="translate('+x+' 22) rotate('+(k?14:-14)+')">'+
+        rect(-11,-9,22,22,'#62463544',5)+rect(-11,-11,22,22,k?'#e17b64':'#f0b04d',5)+
+        rect(-8,-8,16,16,'none',4,'stroke="#fff0cb" stroke-width="1.5"')+
+        oval(0,0,3,3,'#fff6e5')+'</g>';
+    });
     var transform=face==='E'?'translate(0 '+d+') rotate(-90)':face==='N'?'translate('+w+' '+d+') rotate(180)':face==='W'?'translate('+w+' 0) rotate(90)':'';
     return '<g class="seat-plan" data-facing="'+face+'" transform="'+transform+'">'+body+'</g>';
+  }
+  function dining(w,h,id){
+    var art=surface(0,0,w,h,id)+rect(w/2-10,0,20,h,'#d87d62',1)+
+      line(w/2-7,1,w/2-7,h-1,'#ffdfac',1.5)+line(w/2+7,1,w/2+7,h-1,'#ffdfac',1.5);
+    [19,w-19].forEach(function(x){
+      [15,h-15].forEach(function(y){
+        art+=rect(x-15,y-11,30,22,'#80513b74',4)+oval(x,y,9,9,'#fff8df')+
+          oval(x,y,6,6,'#a1c7b5')+oval(x,y,4.5,4.5,'#fbf3da')+
+          line(x+12,y-6,x+12,y+6,'#fff7d9',2);
+      });
+    });
+    return art+oval(w/2,h/2,8,8,'#336c60')+oval(w/2-4,h/2-2,4,4,'#f3c457')+
+      oval(w/2+4,h/2+3,4,4,'#fff0c8')+oval(w/2+2,h/2-4,3,3,'#e38d75');
+  }
+  function bath(w,h) {
+    var art=rect(0,0,w,h,'#598b8c',h/2)+rect(0,0,w,h-4,'#fff7e4',h/2)+
+      rect(6,5,w-12,h-14,'#63b8c0',h/2)+rect(8,8,w-16,h-17,'#96d9d7',h/2);
+    for(var i=0;i<11;i++){
+      var r=2+i%3;
+      art+=oval(17+(i*17)%70,14+(i*29)%18,r,r,'#f6fffda6')+oval(16+(i*17)%70,13+(i*29)%18,1,1,'#fff');
+    }
+    return art+rect(w-15,7,7,30,'#956342',2)+rect(w-24,16,18,5,'#ffdb8a',2)+
+      rect(10,1,28,9,'#ef9676',3)+line(16,1,16,10,'#ffe8c1',2);
   }
   function planFixtures(room,id){
     var b=[];
@@ -27,8 +62,19 @@
   }
   function planArtwork(item,type,id,e){
     var p=plan[item.id],w=p[2],h=p[3],b=[],face=root.RoomModel.facing[item.id]||'S',wood='url(#'+id+'wood)',metal='url(#'+id+'metal)',glass='url(#'+id+'glass)';
-    if(type==='sofa'||type==='rockingchair')b.push(orientedSeat(w,h,face));
-    else if(type==='fridge')b.push(rect(0,0,w,h,metal,3),rect(3,3,w-6,h-6,'#dce6d3',2),line(w-2,5,w-2,h-5,'#859b8e',2));
+    if(!p[4] && w>24 && h>24) b.push(rect(3,5,w,h,'#49372638',6,'pointer-events="none"'));
+    if(type==='sofa'||type==='rockingchair')b.push(orientedSeat(w,h,face,item.id==='cinema_sofa'));
+    else if(type==='tub')b.push(bath(w,h));
+    else if(item.id==='dining_room_table')b.push(dining(w,h,id));
+    else if(type==='bed'){
+      b.push(root.FurnitureArt.draw(type,w,h,id,e,false),rect(6,43,w-12,h-50,'#599f89',6),
+        rect(6,43,w-12,13,'#a6dac0',4),line(12,52,w-12,52,'#f1f8cb',2),
+        rect(6,h-24,w-12,13,'#e7a14c',3),line(10,h-17,w-10,h-17,'#ffe89e',2));
+      for(var j=0;j<4;j++)b.push(oval(20+20*j,72,4,4,'#fff2c9'),oval(20+20*j,72,2,2,'#e18a54'));
+    }
+    else if(type==='fridge')b.push(rect(0,0,w,h,'#285e5b',6),rect(2,1,w-5,h-5,'#80c2a9',5),
+      line(3,16,w-4,16,'#397c72',2),rect(6,20,3,13,'#fff4c6',1),rect(6,7,3,6,'#fff4c6',1),
+      rect(20,8,9,11,'#fff3d8',1),oval(24,9,2,2,'#cd634a'));
     else if(/^(cabinet|jewelry|bookshelf)$/.test(type)) {
       b.push(surface(0,0,w,h,id),line(w/2,3,w/2,h-3,'#7c6449',.8),rect(w*.35,h-4,w*.11,2,metal,1),rect(w*.54,h-4,w*.11,2,metal,1));
       if(type==='bookshelf')for(var i=6;i<w-5;i+=8)b.push(rect(i,4,5,h-9,['#a68d88','#8ca591','#b6ac85'][i%3],1));
@@ -38,7 +84,8 @@
     } else if(/^(dining|desk|table)$/.test(type)) {
 
       b.push(surface(0,0,w,h,id));
-      if(type==='dining'&&item.id!=='dining_table')b.push(oval(w*.25,h*.49,7,7,'#e9ebdb'),oval(w*.75,h*.49,7,7,'#e9ebdb'),oval(w*.5,h*.51,4,4,'#a7b99b'));
+      if(type==='table')b.push(rect(6,8,14,24,'#48796e',2),rect(39,7,18,24,'#edb97d',2),
+        oval(48,18,7,7,'#faf0d9'),oval(48,18,4,4,'#874837'));
     } else if(type==='stairs') {
       b.push(surface(0,0,w,h,id));for(var x=10;x<w;x+=13)b.push(line(x,2,x,h-2,'#f1d2a7',1),line(x+2,2,x+2,h-2,'#7d6143',.65));b.push(line(1,1,w-1,1,metal,2),line(1,h-1,w-1,h-1,metal,2),'<path d="M15 '+h*.5+'H'+(w-16)+'l-7-5m7 5l-7 5" stroke="#f8e8c7" fill="none" stroke-width="1.4"/>');
     } else if(type==='lamp'||type==='floorlamp') {
@@ -46,6 +93,11 @@
     } else if(item.id==='oven') {
       b.push(rect(0,0,w,h,metal,3),rect(3,3,w-6,h-6,'#4d6259',2));[[.29,.28],[.72,.28],[.29,.72],[.72,.72]].forEach(function(a){b.push(oval(w*a[0],h*a[1],w*.15,w*.15,'#a8b3a0'),oval(w*a[0],h*a[1],w*.09,w*.09,'#4b5f56'));});
     } else b.push(root.FurnitureArt.draw(type,w,h,id,e,false));
+    var finish=item.finish;
+    if(finish && /^#(?:[a-f0-9]{3}|[a-f0-9]{6})$/i.test(finish.color) && root.SimLifeHomeFinish){
+      var tint=root.SimLifeHomeFinish.svgFilter({id:'plan-'+item.id,finish:finish});
+      if(tint)b=[tint.def,'<g filter="url(#'+tint.id+')">',b.join(''),'</g>'];
+    }
     b.push(rect(-2,-2,w+4,h+4,'transparent',2,'class="item-footprint"'));
     return b.join('');
   }

@@ -1,4 +1,4 @@
-"""Deterministic wardrobe shared by the observer and virtual-life AI.
+"""Deterministic wardrobe shared by the observer and the chat model.
 
 Clothing follows the actual activity and dressing transitions. The bundled
 appearance assets do not define a personality, biography or conversation history.
@@ -354,7 +354,7 @@ def appearance_context(
             text += f"今日穿搭：{look['day_outfit']}，白天按这套穿。"
         return text + "以此为准回应穿着问题。"
     if look.get("day_outfit"):
-        return f"当前实际服装：{look['day_outfit']}（今日穿搭，当前就按这套穿）。以此为准回应穿着问题；界面立绘为固定形象，旧穿搭记录只作参考。"
+        return f"当前实际服装：{look['day_outfit']}（今日穿搭，当前就按这套穿）。以此为准回应穿着问题，旧穿搭记录只作参考。"
     return f"当前实际服装：{look['name']}（{look['description']}）。以此为准回应穿着问题，今日穿搭未记录，旧穿搭记录只作参考。"
 
 

@@ -89,7 +89,7 @@
     if (pageParams.get('item')) state.pendingItem = pageParams.get('item');
     applyAnimations();
     applyRenderMode();
-    if (want3D()) ensure3DScripts();
+    if (want3D()) ensure3DScripts('core');
     if ($('render-toggle')) $('render-toggle').addEventListener('click', cycleRenderMode);
     $('anim-toggle').addEventListener('click', function () {
       state.animations = !state.animations;
@@ -191,12 +191,14 @@
       }
       if (String(item.id) === 'bed') {
         var waking = Boolean(state.userSleeping);
-        startInteraction({
+        var told = startInteraction({
           kind: 'chat',
           item_id: 'bed',
           action: waking ? '起床' : '睡觉',
           text: waking ? '我醒了，起床了。' : '我上床睡觉了，晚安。'
         }, waking ? '她抬起头' : '她放轻声音');
+        // 上一个互动还没结束时没有发出去，不能提示成功、也不能改睡觉状态
+        if (!told) return;
         showToast(waking ? '已告诉她你醒了' : '已告诉她你上床睡了');
         state.userSleeping = !waking;
         var button = $('interact-action');
@@ -225,9 +227,14 @@
           '，想' + (action || '待一会儿') + '，你在干嘛？'
       }, isDish ? '她坐下来' : '她抬起头');
     });
+    $('talk-open').addEventListener('click', function () {
+      closeFunctionMenu();
+      $('talk-input').focus({ preventScroll: true });
+      $('talk-panel').scrollIntoView({ block: 'center' });
+    });
     $('talk-send').addEventListener('click', sendChat);
     $('talk-input').addEventListener('keydown', function (event) {
-      if (event.key === 'Enter') {
+      if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && !event.repeat) {
         event.preventDefault();
         sendChat();
       }
@@ -250,9 +257,7 @@
       for (var i = 0; i < list.length; i++) {
         if (list[i].id === state.persona) index = i;
       }
-      state.persona = list[(index + 1) % list.length].id;
-      state.previewScene = null;
-      fetchState();
+      switchPanelPersona(list[(index + 1) % list.length].id);
     });
     $('follow-btn').addEventListener('click', function () {
       state.previewScene = null;
@@ -284,9 +289,37 @@
         renderCookDishes();
       });
     });
+    $('cook-cuisine').addEventListener('change', function () {
+      state.cookCuisine = this.value || 'all';
+      renderCookDishes();
+    });
+    $('cook-search').addEventListener('input', function (event) {
+      if (!event.isComposing) setCookQuery(this.value);
+    });
+    $('cook-search').addEventListener('compositionend', function () {
+      setCookQuery(this.value);
+    });
+    $('cook-unavailable-list').addEventListener('click', function (event) {
+      var button = event.target.closest('[data-shop-dish]');
+      if (button && !button.disabled) changeCookShopping({ dish: button.dataset.shopDish });
+    });
+    $('cook-shopping-items').addEventListener('click', function (event) {
+      var button = event.target.closest('[data-remove-grocery]');
+      if (button && !button.disabled) changeCookShopping({ remove: button.dataset.removeGrocery });
+    });
+    $('cook-shopping-refresh').addEventListener('click', function () {
+      if (!cookState.shoppingRequest) loadCookDishes();
+    });
     $('cook-stop').addEventListener('click', stopCookRound);
     $('cook-serve').addEventListener('click', serveCookedDish);
     $('cook-dishes').addEventListener('click', function (event) {
+      if (event.target.closest('[data-cook-clear-search]')) {
+        var input = $('cook-search');
+        input.value = '';
+        setCookQuery('');
+        input.focus();
+        return;
+      }
       var button = event.target.closest('.cook-dish');
       if (button) startCookGame(button.getAttribute('data-name'));
     });
@@ -340,7 +373,7 @@
     $('camera-toggle').addEventListener('click', enterCameraMode);
     $('camera-cancel').addEventListener('click', exitCameraMode);
     $('camera-character').addEventListener('click', function () {
-      if (cameraMode) takeCameraPhoto({ target: 'character' }, '拍一张月月');
+      if (cameraMode) takeCameraPhoto({ target: 'character' }, ('拍一张' + herName()));
     });
     $('camera-room').addEventListener('click', function () {
       if (cameraMode) takeCameraPhoto({ target: 'room' }, '拍下这个房间');
@@ -411,6 +444,8 @@
     $('outfit-modal').addEventListener('click', function (event) {
       if (event.target === $('outfit-modal')) closeOutfit();
     });
+    initPersonaBuilder();
+    initCookCustom();
     $('health-open').addEventListener('click', function () {
       closeFunctionMenu();
       openHealth();
@@ -419,10 +454,6 @@
     $('health-export').addEventListener('click', exportHealth);
     $('health-modal').addEventListener('click', function (event) {
       if (event.target === $('health-modal')) closeHealth();
-    });
-    $('activity-open').addEventListener('click', function () {
-      closeFunctionMenu();
-      openActivity();
     });
     $('activity-close').addEventListener('click', closeActivity);
     $('activity-refresh').addEventListener('click', function () {
@@ -523,14 +554,14 @@
     });
     $('shop-fav-filter').addEventListener('click', function () {
       state.shopOnlyFavorites = !state.shopOnlyFavorites;
-      saveSort('shop-favorites', state.shopOnlyFavorites ? '1' : '0');
+      saveSort('shop-only-favorites', state.shopOnlyFavorites ? '1' : '0');
       $('shop-fav-filter').classList.toggle('active', state.shopOnlyFavorites);
       renderShop(state.shopItems || []);
     });
     $('shop-modal').addEventListener('click', function (event) {
       if (event.target === $('shop-modal')) closeShop();
     });
-    $('wallet-toggle').addEventListener('click', openWallet);
+    $('wallet-toggle').addEventListener('click', function () { closeShop(); openWallet(); });
     $('wallet-close').addEventListener('click', closeWallet);
     $('wallet-export').addEventListener('click', exportWalletTransactions);
     $('wallet-modal').addEventListener('click', function (event) {
@@ -578,10 +609,26 @@
     });
     $('system-toggle').addEventListener('click', openSystem);
     $('system-close').addEventListener('click', closeSystem);
+    $('setup-toggle').addEventListener('click', openSetup);
+    $('setup-close').addEventListener('click', closeSetup);
+    $('companion-toggle').addEventListener('click', openCompanion);
+    $('scene-picker-toggle').addEventListener('click', function () {
+      var picker = $('scene-picker');
+      var open = picker.classList.toggle('collapsed') === false;
+      this.setAttribute('aria-expanded', open ? 'true' : 'false');
+      this.textContent = open ? '收起 ▴' : '看看别处 ▾';
+    });
+    $('companion-close').addEventListener('click', closeCompanion);
+    bindTomorrow();
+    $('companion-body').addEventListener('change', function (event) {
+      var box = event.target.closest('[data-companion]');
+      if (box) saveCompanion(box.getAttribute('data-companion'), box.checked);
+    });
     $('system-refresh').addEventListener('click', renderSystem);
     $('system-export').addEventListener('click', exportDiagnostics);
     $('system-reset-prefs').addEventListener('click', resetViewPreferences);
-    $('system-backup').addEventListener('click', backupAllData);
+    $('system-backup').addEventListener('click', function () { backupAllData(false); });
+    if ($('system-backup-safe')) $('system-backup-safe').addEventListener('click', function () { backupAllData(true); });
     $('system-restore').addEventListener('click', function () {
       $('backup-file').click();
     });
@@ -590,6 +637,18 @@
       $('backup-file').value = '';
     });
     $('system-body').addEventListener('click', function (event) {
+      var shortcut = event.target.closest('[data-system-click]');
+      if (shortcut) {
+        var targetId = shortcut.getAttribute('data-system-click');
+        $(targetId).click();
+        if (targetId === 'render-toggle' || targetId === 'anim-toggle') shortcut.textContent = $(targetId).textContent;
+        return;
+      }
+      var restore = event.target.closest('[data-auto-backup]');
+      if (restore) {
+        restoreAutoBackup(restore.getAttribute('data-auto-backup'), restore.getAttribute('data-auto-backup-label') || '');
+        return;
+      }
       var row = event.target.closest('[data-system-target]');
       if (!row) return;
       var target = $(row.getAttribute('data-system-target'));
@@ -626,11 +685,6 @@
         openDaySchedule();
         return;
       }
-      if (event.target.closest('[data-status-wallet]')) {
-        closeStatus();
-        openWallet();
-        return;
-      }
       if (event.target.closest('[data-status-reading]')) {
         closeStatus();
         openInventory('bookshelf-section');
@@ -654,26 +708,6 @@
       if (event.target.closest('[data-status-world]')) {
         closeStatus();
         openMemory();
-        return;
-      }
-      if (event.target.closest('[data-status-export]')) {
-        exportStatusTrend();
-        return;
-      }
-      var rangeButton = event.target.closest('[data-status-range]');
-      if (rangeButton) {
-        var pickedRange = Number(rangeButton.getAttribute('data-status-range'));
-        state.statusTrendRange = [7, 14, 30].indexOf(pickedRange) >= 0
-          ? pickedRange : 7;
-        saveSort('status-trend-range', String(state.statusTrendRange));
-        renderStatusModal();
-        return;
-      }
-      var metric = event.target.closest('[data-status-metric]');
-      if (metric) {
-        state.statusTrendMetric = metric.getAttribute('data-status-metric') || 'mood';
-        saveSort('status-trend-metric', state.statusTrendMetric);
-        renderStatusModal();
         return;
       }
       var quick = event.target.closest('[data-status-target]');
@@ -707,12 +741,6 @@
         event.preventDefault();
         closeStatus();
         openDaySchedule();
-        return;
-      }
-      if (event.target.closest('[data-status-wallet]')) {
-        event.preventDefault();
-        closeStatus();
-        openWallet();
         return;
       }
       if (event.target.closest('[data-status-reading]')) {
@@ -788,6 +816,35 @@
     });
     $('memory-toggle').addEventListener('click', openMemory);
     $('memory-close').addEventListener('click', closeMemory);
+    $('memory-body').addEventListener('click', function (event) {
+      var close = event.target.closest('[data-reminder-close]');
+      if (close) {
+        closeReminder(close.getAttribute('data-reminder-close'), close.getAttribute('data-reminder-umo'));
+        return;
+      }
+      var routine = event.target.closest('[data-routine-remove]');
+      if (routine) {
+        postReminder('routine/remove', { id: routine.getAttribute('data-routine-remove') });
+        return;
+      }
+      if (event.target.closest('#owner-memory-export')) { exportOwnerMemory(); return; }
+      if (event.target.closest('#owner-memory-forget')) { forgetOwnerMemory(); return; }
+      var person = event.target.closest('[data-person-remove]');
+      if (person) {
+        postReminder('people/remove', { key: person.getAttribute('data-person-remove') });
+        return;
+      }
+      var remove = event.target.closest('[data-profile-remove]');
+      if (remove) {
+        postReminder('profile/remove', { id: remove.getAttribute('data-profile-remove') });
+        return;
+      }
+      if (event.target.closest('#profile-add')) addProfile();
+      if (event.target.closest('#special-days-save')) saveSpecialDays();
+    });
+    $('memory-body').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && event.target && event.target.id === 'profile-add-input') addProfile();
+    });
     $('memory-modal').addEventListener('click', function (event) {
       if (event.target === $('memory-modal')) closeMemory();
     });
@@ -910,15 +967,22 @@
       if (!$('integration-modal').classList.contains('hidden')) closeIntegrations();
       if (!$('schedule-modal').classList.contains('hidden')) closeScheduleDetail();
       if (!$('wish-modal').classList.contains('hidden')) closeWishes();
+      if (!$('setup-modal').classList.contains('hidden')) closeSetup();
+      if (!$('companion-modal').classList.contains('hidden')) closeCompanion();
+      if (!$('tomorrow-modal').classList.contains('hidden')) closeTomorrow();
       if (!$('function-menu').classList.contains('hidden')) closeFunctionMenu();
       if (cameraMode) exitCameraMode();
     });
-    fetchHomeItems();
-    fetchWishes();
+    // 家具和灵感按角色区分，等第一次状态返回角色后由 fetchState 加载
     if (pageParams.get('items') === '1') toggleItemDrawer(true);
     fetchState();
+    maybeOpenSetup();
     setInterval(function () {
-      if (!document.hidden) fetchState();
+      if (document.hidden) return;
+      // An unanswered bridge request must not stop automatic refresh indefinitely.
+      if (stateRefreshStartedAt === null || Date.now() - stateRefreshStartedAt >= 30000) {
+        fetchState();
+      }
     }, 2000);
     setInterval(updateClock, 1000);
   }

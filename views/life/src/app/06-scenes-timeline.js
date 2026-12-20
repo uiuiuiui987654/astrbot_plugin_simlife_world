@@ -1,5 +1,5 @@
   function roomScene(room, now) {
-    if (use3D() && window.Bedroom3D && Bedroom3D.supports && Bedroom3D.supports(room) && !state.placement) return Bedroom3D.markup(now, state.homeItems, sceneEnvironment(), (state.data || {}).appearance, room);
+    if ((/阳台|露台/.test(room) ? use3DWorld() : use3D()) && window.Bedroom3D && Bedroom3D.supports && Bedroom3D.supports(room) && !state.placement) return Bedroom3D.markup(now, state.homeItems, sceneEnvironment(), (state.data || {}).appearance, room);
     if (window.SceneStudio) return SceneStudio.room(room, now, state.homeItems, sceneEnvironment(), (state.data || {}).appearance);
     var roomClass = ROOM_CLASS[room] || 'living';
     var key = activityKey(now && now.activity);
@@ -32,7 +32,7 @@
         '<div class="furn toilet"></div>',
         '<div class="furn towel"></div>',
         '<div class="furn tub"><i class="water"></i><i class="faucet"></i></div>',
-        '<div class="bath-avatar"><img src="' + characterArtSrc() + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt=""></div>',
+        '<div class="bath-avatar"><img src="' + escapeHtml(characterArtSrc()) + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt=""></div>',
         '<div class="room-rug bath-mat"></div>',
         '<div class="room-label">' + label + '<small>在家 · ' + activity + '</small></div>',
         effects,
@@ -488,6 +488,24 @@
     ].join('');
   }
 
+  // 乘车场景画她实际坐的那辆车：打车 → 出租车；否则用车库里开出去的车（目的地或车名对得上的优先），
+  // 再看活动里提到的车，默认白色小车。座位：主人开车坐副驾，她自己开坐驾驶座，出租车坐后排。
+  var RIDE_KEYS = { car_white: 'white', car_jeep: 'jeep', car_sports: 'sports' };
+  function carRide(activity) {
+    var text = String(activity || '');
+    if (/打车|出租|网约|的士/.test(text)) return 'taxi|rear';
+    var garage = (state.data && state.data.garage) || state.garageData || {};
+    var list = (garage.vehicles || []).filter(function (v) { return v && RIDE_KEYS[v.id]; });
+    var mentions = function (v) { return !!(v.name && text.indexOf(v.name) >= 0); };
+    var out = list.filter(function (v) { return v.status === 'out'; });
+    var car = out.filter(function (v) { return mentions(v) || (v.destination && text.indexOf(v.destination) >= 0); })[0] ||
+      list.filter(mentions)[0] || out[0] || null;
+    var key = car ? RIDE_KEYS[car.id] : /吉普/.test(text) ? 'jeep' : /跑车/.test(text) ? 'sports' : 'white';
+    var master = /主人开|主人.{0,4}载|载她|搭车|蹭车/.test(text) || !!(car && car.status === 'out' && car.driver === 'master');
+    var seat = !master && /开(?:车|吉普|跑车|白色小车)|驾车|驾驶|自驾|自己开/.test(text) ? 'driver' : 'passenger';
+    return key + '|' + seat;
+  }
+
   function outdoorScene(key, now, preview) {
     var label = sceneLabel(key);
     var city = (now && now.city) || '';
@@ -500,9 +518,10 @@
     ]);
     var journeyMode = key === 'transit' ? SceneStudio.travelMode(preview ? null : now) : '';
     if (journeyMode) walking = journeyMode === 'walk' || journeyMode === 'cycle';
+    var ride = journeyMode === 'car' ? carRide(activity) : '';
     var characterClass = 'scene-character' + (walking ? ' walking' : '');
     var wrapClass = 'scene-character-wrap' + (walking ? ' walking' : '');
-    var statusText = preview ? '预览' : journeyMode ? ({walk:'步行中',cycle:'骑行中',bus:'乘公交中',car:'乘车中',rail:'乘列车中'}[journeyMode]) : walking ? '走路中' : travelKeys[key] ? '旅行中' : '外出中';
+    var statusText = preview ? '预览' : journeyMode ? (/^taxi/.test(ride) ? '乘出租车中' : /driver$/.test(ride) ? '开车中' : {walk:'步行中',cycle:'骑行中',bus:'乘公交中',car:'乘车中',rail:'乘列车中'}[journeyMode]) : walking ? '走路中' : travelKeys[key] ? '旅行中' : '外出中';
     var extra = key === 'beach' ? 'beach-sun' : '';
     var environment = sceneEnvironment();
     var band = environment.band;
@@ -526,7 +545,7 @@
       '<div class="scene-ambient">' + sceneAmbient() + '</div>',
       '<div class="' + wrapClass + '">',
       (walking ? '<div class="walk-dust"><i></i><i></i><i></i></div>' : ''),
-      '<div class="' + characterClass + '"><img src="' + characterArtSrc() + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt="白紫固定立绘"></div>',
+      '<div class="' + characterClass + '"><img src="' + escapeHtml(characterArtSrc()) + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt="白紫固定立绘"></div>',
       '<div class="scene-effects">' + effectsMarkup(effectKey, 66, 58) + '</div>',
       '</div>',
       '<div class="scene-label"><span class="scene-label-icon">' + sceneIconSvg(key) +
@@ -535,12 +554,12 @@
         '</div>',
       '</div>'
     ].join('');
-    return destination3d(key, 'outdoor', label, statusText, environment, html2d, sceneInteriorName(key) ? 'indoor' : '', journeyMode);
+    return destination3d(key, 'outdoor', label, statusText, environment, html2d, sceneInteriorName(key) ? 'indoor' : '', ride ? 'car|' + ride : journeyMode);
   }
 
   // 3D outing scenes (assets/destination-3d.js); the 2D art above stays as the fallback.
   function destination3d(key, view, label, status, environment, html2d, toggleTo, mode) {
-    if (!use3D() || !window.Room3D || !Room3D.destinationMarkup || !Room3D.supportsDestination(key, view)) return html2d;
+    if (!use3DWorld() || !window.Room3D || !Room3D.destinationMarkup || !Room3D.supportsDestination(key, view)) return html2d;
     var toggle = toggleTo ? '<button type="button" class="scene-mode-toggle" data-scene-mode="' + toggleTo + '">' + (toggleTo === 'indoor' ? '室内' : '室外') + '</button>' : '';
     var labelHtml = '<div class="scene-label"><span class="scene-label-icon">' + sceneIconSvg(key) + '</span>' + escapeHtml(label) + '<small>' + escapeHtml(status) + '</small>' + toggle + '</div>';
     var appearance = (state.data && state.data.appearance) || {};
@@ -569,7 +588,7 @@
       '<div class="scene-indoor-wash"></div>',
       SceneStudio.badge(environment),
       '<div class="scene-character-wrap">',
-      '<div class="scene-character"><img src="' + characterArtSrc() + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt="白紫固定立绘"></div>',
+      '<div class="scene-character"><img src="' + escapeHtml(characterArtSrc()) + '" onerror="this.onerror=null;this.src=\'assets/character_daily.png\'" alt="白紫固定立绘"></div>',
       '<div class="scene-effects">' + effectsMarkup(effectKey, 66, 58) + '</div>',
       '</div>',
       '<div class="scene-label"><span class="scene-label-icon">' + sceneIconSvg(key) +

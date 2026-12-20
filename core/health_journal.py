@@ -148,6 +148,76 @@ def _recovery_required(needs: dict[str, Any]) -> int:
     return 2
 
 
+def _recovering_rules(required: int, needs: dict[str, Any]) -> int:
+    """恢复期当天的状态对所需天数的调整（从上一次的基准天数出发）。"""
+    targeted = _targeted_recovery(needs)
+    if _targeted_harm(needs):
+        required = 3
+    elif _has_harmful_actions(needs):
+        required = max(required, 2)
+    elif (
+        targeted
+        and _int(needs.get("health"), 100) >= 50
+        and _int(needs.get("sleep_debt_minutes"), 0) < 180
+    ):
+        required = 1
+    elif (
+        bool(needs.get("light_diet_today"))
+        and _int(needs.get("health"), 100) >= 50
+        and _int(needs.get("sleep_debt_minutes"), 0) < 180
+    ):
+        required = 1
+    elif (
+        _int(needs.get("health"), 100) >= 70
+        and _int(needs.get("sleep_debt_minutes"), 0) < 90
+        and _int(needs.get("satiety"), 100) >= 50
+        and _int(needs.get("hygiene"), 100) >= 50
+    ):
+        required = 1
+    elif (
+        _int(needs.get("health"), 100) < 50
+        or _int(needs.get("sleep_debt_minutes"), 0) >= 180
+    ):
+        required = max(required, 3)
+    return max(1, required)
+
+
+def _apply_recovery_bonuses(
+    required: int,
+    needs: dict[str, Any],
+    fever_recovery: bool,
+    heat_recovery: bool,
+) -> int:
+    """规律吃饭/运动/睡得好/社交满足各让恢复期少 1 天（发烧、中暑除外）。
+
+    只作用在基准天数上算出"有效天数"，不能写回基准：以前每次刷新都在上一次
+    已经减过的值上再减，同一天刷几次面板，恢复期就被减到 1 天。
+    """
+    if fever_recovery or heat_recovery:
+        return required
+    for flag in ("weekly_meal_regular", "regular_exercise"):
+        if bool(needs.get(flag)) and required > 1:
+            required -= 1
+    if (
+        bool(needs.get("recovery_light_movement"))
+        and not bool(needs.get("regular_exercise"))
+        and required > 1
+    ):
+        required -= 1
+    for flag in ("good_sleep_streak", "socially_satisfied"):
+        if bool(needs.get(flag)) and required > 1:
+            required -= 1
+    return required
+
+
+def _weak_constitution_floor(recent_illness_days: int) -> int:
+    if recent_illness_days >= 14:
+        return 4
+    if recent_illness_days >= 7:
+        return 3
+    return 1
+
+
 def _recent_illness_days(episodes: Any, today: date) -> int:
     if not isinstance(episodes, list):
         return 0
@@ -209,6 +279,8 @@ def update(
     sick_days = int(entry.get("sick_days") or 0)
     recovered_at = _parse_day(entry.get("recovered_at"))
     recovery_required = max(1, _int(entry.get("recovery_required_days"), 2))
+    # 未扣奖励的基准天数；旧数据没有这个字段时退回到已存的天数
+    recovery_base = max(1, _int(entry.get("recovery_base_days"), recovery_required))
     fever_recovery = bool(entry.get("fever_recovery"))
     heat_recovery = bool(entry.get("heat_recovery"))
     episodes = original.get("episodes")
@@ -247,39 +319,15 @@ def update(
                 episodes.append(episode)
                 episodes = episodes[-10:]
     elif status == "recovering":
-        required = recovery_required
-        has_actions = _has_recovery_actions(needs)
-        targeted = _targeted_recovery(needs)
-        if _targeted_harm(needs):
-            required = 3
-        elif _has_harmful_actions(needs):
-            required = max(required, 2)
-        elif (
-            targeted
-            and _int(needs.get("health"), 100) >= 50
-            and _int(needs.get("sleep_debt_minutes"), 0) < 180
-        ):
-            required = 1
-        elif (
-            bool(needs.get("light_diet_today"))
-            and _int(needs.get("health"), 100) >= 50
-            and _int(needs.get("sleep_debt_minutes"), 0) < 180
-        ):
-            required = 1
-        elif (
-            _int(needs.get("health"), 100) >= 70
-            and _int(needs.get("sleep_debt_minutes"), 0) < 90
-            and _int(needs.get("satiety"), 100) >= 50
-            and _int(needs.get("hygiene"), 100) >= 50
-        ):
-            required = 1
-        elif (
-            _int(needs.get("health"), 100) < 50
-            or _int(needs.get("sleep_debt_minutes"), 0) >= 180
-        ):
-            required = max(required, 3)
-        recovery_required = max(1, required)
-        if recovered_at is not None and (today - recovered_at).days >= recovery_required:
+        # 判断是否痊愈用"基准天数扣掉奖励"的有效值；基准本身只按当天状态调整，
+        # 奖励不写回基准，所以同一天反复刷新不会越减越少
+        effective = max(
+            _weak_constitution_floor(_recent_illness_days(episodes, today)),
+            _apply_recovery_bonuses(recovery_base, needs, fever_recovery, heat_recovery),
+        )
+        due = _recovering_rules(effective, needs)
+        recovery_required = _recovering_rules(recovery_base, needs)
+        if recovered_at is not None and (today - recovered_at).days >= due:
             status = "healthy"
             recovered_at = None
             recovery_required = 0
@@ -307,53 +355,17 @@ def update(
         and _int(needs.get("hydration"), 100) < 30
     ):
         recovery_required = max(2, recovery_required)
-    if (
-        status == "recovering"
-        and not fever_recovery
-        and not heat_recovery
-        and bool(needs.get("weekly_meal_regular"))
-        and recovery_required > 1
-    ):
-        recovery_required -= 1
-    if (
-        status == "recovering"
-        and not fever_recovery
-        and not heat_recovery
-        and bool(needs.get("regular_exercise"))
-        and recovery_required > 1
-    ):
-        recovery_required -= 1
-    if (
-        status == "recovering"
-        and not fever_recovery
-        and not heat_recovery
-        and bool(needs.get("recovery_light_movement"))
-        and not bool(needs.get("regular_exercise"))
-        and recovery_required > 1
-    ):
-        recovery_required -= 1
-    if (
-        status == "recovering"
-        and not fever_recovery
-        and not heat_recovery
-        and bool(needs.get("good_sleep_streak"))
-        and recovery_required > 1
-    ):
-        recovery_required -= 1
-    if (
-        status == "recovering"
-        and not fever_recovery
-        and not heat_recovery
-        and bool(needs.get("socially_satisfied"))
-        and recovery_required > 1
-    ):
-        recovery_required -= 1
+    recovery_base = recovery_required if status == "recovering" else 0
+    if status == "recovering":
+        recovery_required = _apply_recovery_bonuses(
+            recovery_required, needs, fever_recovery, heat_recovery
+        )
 
     recent_illness_days = _recent_illness_days(episodes, today)
     weak_constitution = recent_illness_days >= 7
     if status == "recovering" and recent_illness_days >= 7:
         recovery_required = max(
-            recovery_required, 4 if recent_illness_days >= 14 else 3
+            recovery_required, _weak_constitution_floor(recent_illness_days)
         )
 
     recovery_log = original.get("recovery_log")
@@ -385,6 +397,7 @@ def update(
         "sick_days": sick_days if status in ("sick", "recovering") else 0,
         "recovered_at": recovered_at.isoformat() if recovered_at else "",
         "recovery_required_days": recovery_required,
+        "recovery_base_days": recovery_base,
         "recovery_log": recovery_log,
         "episodes": episodes,
         "fever_recovery": fever_recovery,

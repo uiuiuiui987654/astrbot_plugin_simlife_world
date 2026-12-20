@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-11-13",
+  "menus": {
+    "2026-11-10::小雨": {
+      "date": "2026-11-10",
+      "persona_id": "小雨",
+      "generated_at": "2026-11-11",
+      "meals": [
+        {
+          "meal": "早餐",
+          "source": "home",
+          "dish": "鸡蛋灌饼",
+          "ingredients": [
+            "面粉",
+            "鸡蛋",
+            "生菜"
+          ],
+          "method": "煎",
+          "missing": [],
+          "alternatives": [
+            {
+              "name": "吐司煎蛋",
+              "missing": []
+            },
+            {
+              "name": "燕麦牛奶碗",
+              "missing": []
+            }
+          ]
+        },
+        {
+          "meal": "午餐",
+          "source": "out",
+          "dish": "鲜虾云吞面",
+          "ingredients": [],
+          "method": "",
+          "missing": [],
+          "alternatives": []
+        },
+        {
+          "meal": "晚餐",
+          "source": "home",
+          "dish": "番茄豆腐汤配米饭",
+          "ingredients": [
+            "番茄",
+            "豆腐",
+            "鸡蛋",
+            "米饭"
+          ],
+          "method": "煮",
+          "missing": [],
+          "alternatives": [
+            {
+              "name": "清炒时蔬配米饭",
+              "missing": []
+            },
+            {
+              "name": "红烧肉配青菜",
+              "missing": [
+                "五花肉"
+              ]
+            }
+          ]
+        }
+      ],
+      "shopping": [],
+      "shopping_scene": "超市",
+      "low_stock": [
+        "鸡胸",
+        "虾仁",
+        "牛奶",
+        "豆腐"
+      ],
+      "diet": [],
+      "windows": {
+        "早餐": "07:00-09:00",
+        "午餐": "11:30-13:30",
+        "晚餐": "17:30-19:30"
+      }
+    },
+    "2026-11-11::小雨": {
+      "date": "2026-11-11",
+      "persona_id": "小雨",
+      "generated_at": "2026-11-11",
+      "meals": [
+        {
+          "meal": "早餐",
+          "source": "home",
+          "dish": "燕麦牛奶碗",
+          "ingredients": [
+            "燕麦",
+            "牛奶",
+            "香蕉"
+          ],
+          "method": "拌",
+          "missing": [],
+          "alternatives": [
+            {
+              "name": "鸡蛋灌饼",
+              "missing": []
+            },
+            {
+              "name": "蔬菜蛋饼",
+              "missing": []
+            }
+          ]
+        },
+        {
+          "meal": "午餐",
+          "source": "out",
+          "dish": "兰州拉面",
+          "ingredients": [],
+          "method": "",
+          "missing": [],
+          "alternatives": []
+        },
+        {
+          "meal": "晚餐",
+          "source": "simple",
+          "dish": "",
+          "ingredients": [],
+          "method": "",
+          "missing": [],
+          "alternatives": []
+        }
+      ],
+      "shopping": [],
+      "shopping_scene": "菜市场",
+      "low_stock": [
+        "鸡胸",
+        "虾仁",
+        "牛奶",
+        "豆腐"
+      ],
+      "diet": [],
+      "windows": {
+        "早餐": "07:00-09:00",
+        "午餐": "11:30-13:30",
+        "晚餐": "17:30-19:30"
+      }
+    },
+    "2026-11-12::小雨": {
+      "date": "2026-11-12",
+      "persona_id": "小雨",
+      "generated_at": "2026-11-11",
+      "meals": [
+        {
+          "meal": "早餐",
+          "source": "home",
+          "dish": "吐司煎蛋",
+          "ingredients": [
+            "吐司",
+            "鸡蛋",
+            "生菜"
+          ],
+          "method": "煎",
+          "missing": [],
+          "alternatives": [
+            {
+              "name": "燕麦牛奶碗",
+              "missing": []
+            },
+            {
+              "name": "蔬菜蛋饼",
+              "missing": []
+            }
+          ]
+        },
+        {
+          "meal": "午餐",
+          "source": "out",
+          "dish": "兰州拉面",
+          "ingredients": [],
+          "method": "",
+          "missing": [],
+          "alternatives": []
+        },
+        {
+          "meal": "晚餐",
+          "source": "simple",
+          "dish": "",
+          "ingredients": [],
+          "method": "",
+          "missing": [],
+          "alternatives": []
+        }
+      ],
+      "shopping": [],
+      "shopping_scene": "杂货铺",
+      "low_stock": [
+        "鸡胸",
+        "虾仁",
+        "牛奶",
+        "豆腐"
+      ],
+      "diet": [],
+      "windows": {
+        "早餐": "07:00-09:00",
+        "午餐": "11:30-13:30",
+        "晚餐": "17:30-19:30"
+      }
+    },
+    "2026-11-13::小雨": {
+      "date": "2026-11-13",
+      "persona_id": "小雨",
+      "generated_at": "2026-11-11",
+      "meals": [
+        {
+          "meal": "早餐",
+          "source": "home",
+          "dish": "蔬菜蛋饼",
+          "ingredients": [
+            "面粉",
+            "鸡蛋",
+            "胡萝卜",
+            "葱"
+          ],
+          "method": "煎",
+          "missing": [],
+          "alternatives": [
+            {
+              "name": "番茄鸡蛋面",
+              "missing": []
+            },
+            {
+              "name": "吐司煎蛋",
+              "missing": []
+            }
+          ]
+        },
+        {
+          "meal": "午餐",
+          "source": "out",
+          "dish": "寿司拼盘",
+          "ingredients": [],
+          "method": "",
+          "missing": [],
+          "alternatives": []
+        },
+        {
+          "meal": "晚餐",
+          "source": "simple",
+          "dish": "",
+          "ingredients": [],
+          "method": "",
+          "missing": [],
+          "alternatives": []
+        }
+      ],
+      "shopping": [],
+      "shopping_scene": "超市",
+      "low_stock": [
+        "鸡胸",
+        "虾仁",
+        "牛奶",
+        "豆腐"
+      ],
+      "diet": [],
+      "windows": {
+        "早餐": "07:00-09:00",
+        "午餐": "11:30-13:30",
+        "晚餐": "17:30-19:30"
+      }
+    }
+  },
+  "applied": {
+    "2026-11-10::小雨": "6ac881bfc8b7",
+    "2026-11-11::小雨": "7fb1450533a7",
+    "2026-11-12::小雨": "509857b187c7",
+    "2026-11-13::小雨": "fee10a798676"
+  },
+  "log": [],
+  "shopping": []
+}

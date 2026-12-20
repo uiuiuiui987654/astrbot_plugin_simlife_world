@@ -10,6 +10,7 @@ from .base import (
     _plan_day,
     _timeline,
 )
+from .meals import _furniture_drink_text
 
 
 def _apply_furniture_effects(
@@ -38,7 +39,8 @@ def _apply_furniture_effects(
         age = (now - moment).total_seconds() / 60.0
         if age < 0 or age > 480:
             continue
-        if any(word in action for word in ("咖啡", "拿铁", "手冲", "茶", "奶茶")):
+        # 摆茶杯、翻冰箱这类不是喝东西（见 meals._furniture_drink_text）
+        if any(word in _furniture_drink_text(action) for word in ("咖啡", "拿铁", "手冲", "茶", "奶茶")):
             energy += 7.0
             satiety += 3.0
             mood += 1.0

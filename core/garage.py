@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from . import timeutil
 from .jsonio import STATE_LOCK, atomic_write_json
 
 LOCK = STATE_LOCK  # shared re-entrant lock for all state files (see jsonio)
@@ -101,11 +102,8 @@ def _save(data_dir: Path, content: dict[str, Any]) -> None:
     atomic_write_json(path, content)
 
 
-def _parse_time(value: Any) -> datetime | None:
-    try:
-        return datetime.fromisoformat(str(value or ""))
-    except (TypeError, ValueError):
-        return None
+def _parse_time(value: Any, reference: datetime) -> datetime | None:
+    return timeutil.parse(value, reference)
 
 
 def _ensure_persona(content: dict[str, Any], persona: str) -> dict[str, Any]:
@@ -168,7 +166,7 @@ def _finish(state: dict[str, Any], now: datetime) -> bool:
     for vehicle in state.get("vehicles") or []:
         if not isinstance(vehicle, dict) or vehicle.get("status") != "out":
             continue
-        eta = _parse_time(vehicle.get("eta"))
+        eta = _parse_time(vehicle.get("eta"), now)
         if eta is None or eta > now:
             continue
         trip_id = str(vehicle.get("trip_id") or "")
@@ -340,7 +338,9 @@ def refuel(
     *,
     now: datetime | None = None,
     vehicle_id: str = "",
+    dry_run: bool = False,
 ) -> dict[str, Any]:
+    """dry_run 只检查能不能加油，不写车库（先扣款再加油时用）。"""
     moment = now or datetime.now()
     with LOCK:
         content = _load(data_dir)
@@ -352,6 +352,11 @@ def refuel(
         vehicle_name = str(vehicle.get("name") or "车")
         if vehicle.get("status") == "out":
             return {"ok": False, "error": f"{vehicle_name}不在车库，暂时加不了油"}
+        # 满油还加会白扣油费；dry_run 也要拦，扣款前的检查靠它
+        if float(vehicle.get("fuel") or 0) >= REFUEL_TO:
+            return {"ok": False, "error": f"{vehicle_name}油箱已经是满的"}
+        if dry_run:
+            return {"ok": True, "vehicle": dict(vehicle), "cost": REFUEL_COST}
         vehicle["fuel"] = REFUEL_TO
         _save(data_dir, content)
         return {
@@ -378,7 +383,7 @@ def recent_returns(
             continue
         if trip.get("noted"):
             continue
-        returned_at = _parse_time(trip.get("returned_at"))
+        returned_at = _parse_time(trip.get("returned_at"), moment)
         if returned_at is not None and returned_at >= cutoff:
             result.append(dict(trip))
     return result
@@ -402,6 +407,14 @@ def mark_noted(
             _save(data_dir, content)
 
 
+def trip_phrase(trip: dict[str, Any]) -> str:
+    """「主人开车带她去了X」/「她自己开车去了X」：自己开车不能写成「…带她去了」。"""
+    destination = str(trip.get("destination") or "").strip() or "兜风"
+    if trip.get("driver") == "master":
+        return f"主人开车带她去了{destination}"
+    return f"她自己开车去了{destination}"
+
+
 def context(
     data_dir: Path,
     persona: str,
@@ -415,12 +428,10 @@ def context(
         parts = []
         for vehicle in out:
             trip = vehicle.get("trip") or {}
-            driver = "主人开车" if trip.get("driver") == "master" else "她自己在开"
             eta = str(trip.get("eta") or "")
             eta_text = eta[11:16] if len(eta) >= 16 else eta
             parts.append(
-                f"{vehicle.get('name') or '车'}不在，{driver}带她去了"
-                f"{trip.get('destination')}，预计 {eta_text} 回来"
+                f"{vehicle.get('name') or '车'}不在，{trip_phrase(trip)}，预计 {eta_text} 回来"
             )
         return "；".join(parts) + "。"
     names = [str(item.get("name") or "车") for item in vehicles]

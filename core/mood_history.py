@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from . import timeutil
 from .jsonio import STATE_LOCK, atomic_write_json
 
 LOCK = STATE_LOCK  # shared re-entrant lock for all state files (see jsonio)
@@ -59,12 +60,7 @@ def record(
         entries = personas.setdefault(str(persona), [])
         if entries:
             last = entries[-1]
-            try:
-                last_at = datetime.fromisoformat(
-                    str(last.get("at") or "")
-                )
-            except ValueError:
-                last_at = None
+            last_at = timeutil.parse(last.get("at"), moment)
             if (
                 str(last.get("date") or "") == day
                 and last_at is not None

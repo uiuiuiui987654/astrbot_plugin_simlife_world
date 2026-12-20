@@ -85,6 +85,11 @@ def _sleep_debt(
                 debt = max(0, debt - int((night_sleep - target_minutes) * 0.5))
         if nap_sleep:
             debt = max(0, debt - int(nap_sleep * 0.5))
+    # 只算到现在为止已经发生的事：今晚才吃的火锅、晚上的通勤不能提前算进早上的睡眠债
+    cutoff: int | None = None
+    if now is not None and current_day and current_day == now.date().isoformat():
+        cutoff = now.hour * 60 + now.minute
+    until = cutoff if cutoff is not None else 24 * 60
     try:
         exercise_days = _recent_exercise_days(
             history_plans,
@@ -98,27 +103,27 @@ def _sleep_debt(
     except NameError:
         pass
     try:
-        if _has_heavy_food(current_plan) and not _has_light_diet(current_plan):
+        if _has_heavy_food(current_plan, cutoff) and not _has_light_diet(current_plan, cutoff):
             debt += 10
     except NameError:
         pass
     try:
-        if _has_late_meal(current_plan):
+        if _has_late_meal(current_plan, cutoff):
             debt += 10
     except NameError:
         pass
     try:
-        if _has_late_dinner(current_plan):
+        if _has_late_dinner(current_plan, cutoff):
             debt += 10
     except NameError:
         pass
     try:
-        if _transit_minutes(current_plan, 24 * 60) >= 90:
+        if _transit_minutes(current_plan, until) >= 90:
             debt += 10
     except NameError:
         pass
     try:
-        if _hydration_at(current_plan, 24 * 60) < 30:
+        if _hydration_at(current_plan, until) < 30:
             debt += 10
     except NameError:
         pass
@@ -131,21 +136,29 @@ def _sleep_debt(
     except NameError:
         pass
     try:
-        if _meal_time_irregular(history_plans, current_plan):
+        if _meal_time_irregular(history_plans, current_plan, now_minute=cutoff):
             debt += 10
     except NameError:
         pass
     return min(300, max(0, debt))
 
 
+# 日程里一半的午睡写成 state=available 的「窝在沙发上眯一会儿」（她没睡死，叫得醒），以前不算午睡、不抵睡眠债
+NAP_WORDS = ("午睡", "小睡", "眯一会", "眯会", "眯了一会", "打盹", "打个盹", "小憩")
+
+
 def _nap_minutes(plan: Any, now_minute: int) -> int:
     total = 0
     for item in _timeline(plan):
-        if str(_item_get(item, "state", "") or "") != "sleep":
+        asleep = str(_item_get(item, "state", "") or "") == "sleep"
+        if not asleep and not any(word in str(_item_get(item, "activity", "") or "") for word in NAP_WORDS):
             continue
         start = _minute(_item_get(item, "start"))
         end = _minute(_item_get(item, "end"))
         if start < 10 * 60 or start >= now_minute:
+            continue
+        # 睡到 24:00 的那段、或者 20 点以后才开始的睡眠是晚上睡觉，不是午睡
+        if end >= 24 * 60 or start >= 20 * 60:
             continue
         activity = str(_item_get(item, "activity", "") or "")
         if "晚" in activity or "夜间" in activity:
@@ -278,11 +291,11 @@ def _sleep_regularity_minutes(
             points.append(midpoint)
     if len(points) < 2:
         return 0
-    spreads = []
-    for shift in (0, 24 * 60, -24 * 60):
-        values = [point + shift for point in points]
-        spreads.append(max(values) - min(values))
-    return max(0, min(spreads))
+    # 跨午夜按环形算：覆盖所有中点的最短弧 = 一天减去相邻中点间最大的空档
+    # （以前对所有点做同一个平移，max-min 根本不变，22:00 和 04:00 会被算成差 18 小时）
+    pts = sorted(point % (24 * 60) for point in points)
+    gaps = [b - a for a, b in zip(pts, pts[1:])] + [pts[0] + 24 * 60 - pts[-1]]
+    return max(0, 24 * 60 - max(gaps))
 
 
 def _late_night_streak(

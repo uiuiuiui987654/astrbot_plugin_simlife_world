@@ -187,8 +187,9 @@ def compute(
     lonely = days_since_social >= 2
     chronic_lonely = days_since_social >= 5
     social_today = _completed_social_today(plan, now_minute)
+    # "昨天和人聊过天" 只指昨天；前天的余温不能和 lonely（>=2 天）同时出现
     social_afterglow = bool(
-        not social_today and 1 <= days_since_social <= 2
+        not social_today and days_since_social == 1
     )
     hangover = _alcohol_last_night(history_plans, plan)
     hangover_severity = _alcohol_last_night_severity(history_plans, plan)
@@ -312,7 +313,7 @@ def compute(
     meal_regular_days_7d = _recent_meal_regular_days(history_plans, plan, now_minute=now_minute)
     weekly_meal_regular = meal_regular_days_7d >= 5
     weekly_meal_irregular = meal_regular_days_7d <= 2
-    meal_time_irregular = _meal_time_irregular(history_plans, plan)
+    meal_time_irregular = _meal_time_irregular(history_plans, plan, now_minute=now_minute)
     lunch_skip_days_7d = _recent_lunch_skip_days(history_plans, plan, now_minute=now_minute)
     frequent_lunch_skip = lunch_skip_days_7d >= 3
     lunch_skip_penalty = (
@@ -711,6 +712,13 @@ def compute(
         satiety += baseline["satiety"] * duration
         hygiene += baseline["hygiene"] * duration
         mood += baseline["mood"] * duration
+        tag = str(_item_get(item, "id", ""))
+        if tag.startswith("care-rest-"):
+            energy += min(duration, 15) * 0.85
+        elif tag.startswith("care-snack-"):
+            satiety += min(duration, 10) * 1.5
+        elif tag.startswith("care-relax-"):
+            mood += min(duration, 10) * 0.9
         if kind == "sleep" and end > now_minute:
             sleeping_now = True
         if kind == "eat" and start - last_meal_minute >= 100:
@@ -1086,8 +1094,9 @@ def compute(
         recovering, exercise_minutes
     )
     if recovery_light_movement:
-        energy += 0.5
-        mood += 0.5
+        # 主 clamp 之后的调整也要回到 0-100 的整数（+0.5 在整数上会被舍入吃掉，改成 +1）
+        energy = _clamp(energy + 1)
+        mood = _clamp(mood + 1)
     appetite_low = bool((sick or recovering) and (fever or health < 55))
     appetite_penalty = 0
     if appetite_low:
@@ -1099,7 +1108,7 @@ def compute(
             appetite_penalty = 10
         satiety = _clamp(satiety - appetite_penalty)
         if satiety < 30:
-            energy -= 2.0
+            energy = _clamp(energy - 2.0)
     symptoms: list[str] = []
     if sick or recovering:
         if fever:

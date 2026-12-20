@@ -7,11 +7,23 @@
 
   var cookState = {
     dishes: [],
+    unavailable: [],
+    dishesRequest: 0,
+    dishesError: '',
+    loadingDishes: false,
+    query: '',
+    shoppingItems: [],
+    shoppingNextAt: '',
+    canRequestShopping: false,
+    shoppingRequest: null,
+    scheduledMeals: [],
     dish: null,
     games: [],
     gameIndex: 0,
     scores: [],
     result: null,
+    submission: null,
+    serving: null,
     pollTimer: 0,
     stopHandler: null
   };
@@ -31,17 +43,36 @@
     clearCookRuntime();
     clearCookPoll();
     cookState.dishes = [];
+    cookState.unavailable = [];
+    cookState.dishesError = '';
+    cookState.loadingDishes = true;
+    cookState.query = '';
+    cookState.shoppingItems = [];
+    cookState.shoppingNextAt = '';
+    cookState.canRequestShopping = false;
+    cookState.shoppingRequest = null;
+    cookState.scheduledMeals = [];
     cookState.dish = null;
     cookState.games = [];
     cookState.gameIndex = 0;
     cookState.scores = [];
     cookState.result = null;
+    cookState.submission = null;
+    cookState.serving = null;
     cookState.stopHandler = null;
     state.cookFilter = 'all';
+    state.cookCuisine = 'all';
+    $('cook-cuisine').innerHTML = '<option value="all">全部菜系</option>';
+    $('cook-search').value = '';
+    $('cook-count').textContent = '';
+    $('cook-unavailable').hidden = true;
+    $('cook-unavailable').open = false;
+    $('cook-shopping').hidden = true;
+    $('cook-shopping').open = false;
     document.querySelectorAll('[data-cook-filter]').forEach(function (button) {
       button.classList.toggle('active', button.getAttribute('data-cook-filter') === 'all');
     });
-    $('cook-sub').textContent = '冰箱里能做这些菜';
+    resetCookCustom();
     $('cook-dishes').innerHTML = '<div class="cook-loading">打开冰箱看看有什么...</div>';
     $('cook-dish-step').classList.remove('hidden');
     $('cook-game-step').classList.add('hidden');
@@ -57,6 +88,10 @@
     clearCookRuntime();
     clearCookPoll();
     cookState.stopHandler = null;
+    cookState.submission = null;
+    cookState.serving = null;
+    cookState.dishesRequest++;
+    cookState.shoppingRequest = null;
     $('cook-modal').classList.add('hidden');
   }
 
@@ -74,16 +109,60 @@
   }
 
   function loadCookDishes() {
-    fetch('/api/cooking/dishes?persona=' + encodeURIComponent(state.persona || ''), { cache: 'no-store' })
+    var request = ++cookState.dishesRequest;
+    return fetch('/api/cooking/dishes?persona=' + encodeURIComponent(state.persona || ''), { cache: 'no-store' })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (request !== cookState.dishesRequest) return;
         if (!data.ok) throw new Error(data.error || '读取失败');
         cookState.dishes = Array.isArray(data.dishes) ? data.dishes : [];
+        cookState.unavailable = Array.isArray(data.unavailable) ? data.unavailable : [];
+        cookState.dishesError = '';
+        cookState.loadingDishes = false;
+        cookState.shoppingItems = Array.isArray(data.shopping_requests) ? data.shopping_requests : [];
+        cookState.shoppingNextAt = data.shopping_next_at === null ? null : String(data.shopping_next_at || '');
+        cookState.canRequestShopping = Boolean(data.can_request_shopping);
+        cookState.scheduledMeals = Array.isArray(data.scheduled_meals) ? data.scheduled_meals : [];
+        renderCookCuisines(data.cuisines);
         renderCookDishes();
       })
       .catch(function (error) {
-        $('cook-dishes').innerHTML = '<div class="cook-empty">冰箱打不开了：' +
-          escapeHtml(error.message) + '</div>';
+        if (request !== cookState.dishesRequest) return;
+        cookState.dishes = [];
+        cookState.unavailable = [];
+        cookState.scheduledMeals = [];
+        cookState.dishesError = error.message || '读取失败';
+        cookState.loadingDishes = false;
+        renderCookDishes();
+      });
+  }
+
+  function changeCookShopping(payload) {
+    if (cookState.shoppingRequest) return;
+    var request = {};
+    cookState.shoppingRequest = request;
+    cookState.dishesRequest++;
+    renderCookDishes();
+    return postJson('/api/cooking/shopping', payload)
+      .then(function (data) {
+        if (request !== cookState.shoppingRequest) return;
+        if (!data.ok) throw new Error(data.error || '采购清单保存失败');
+        cookState.shoppingItems = data.shopping_requests || [];
+        if (payload.dish && !data.ready) {
+          $('cook-shopping').open = true;
+          showToast('已加入下次日程采购');
+        } else if (data.ready) {
+          showToast('这道菜的食材已经齐全');
+        }
+        return loadCookDishes();
+      })
+      .catch(function (error) {
+        if (request === cookState.shoppingRequest) showToast(error.message || '采购清单保存失败');
+      })
+      .finally(function () {
+        if (request !== cookState.shoppingRequest) return;
+        cookState.shoppingRequest = null;
+        renderCookDishes();
       });
   }
 
@@ -161,7 +240,7 @@
         (item.ingredients || []).join('、')
       ].map(csvCell).join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
@@ -176,27 +255,132 @@
     showToast('下厨记录已导出');
   }
 
-  function renderCookDishes() {
-    var root = $('cook-dishes');
-    var filter = state.cookFilter || 'all';
-    var dishes = (cookState.dishes || []).filter(function (dish) {
-      if (filter === 'all') return true;
-      return (dish.meals || []).indexOf(filter) >= 0;
+  function renderCookCuisines(cuisines) {
+    var names = [];
+    var source = (Array.isArray(cuisines) ? cuisines : []).concat(
+      (cookState.dishes || []).map(function (dish) { return dish.cuisine || '家常菜'; })
+    );
+    source.forEach(function (name) {
+      if (typeof name === 'string' && name.trim() && names.indexOf(name.trim()) < 0) names.push(name.trim());
     });
+    $('cook-cuisine').innerHTML = '<option value="all">全部菜系</option>' + names.map(function (name) {
+      return '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + '</option>';
+    }).join('');
+    if (names.indexOf(state.cookCuisine) < 0) state.cookCuisine = 'all';
+    $('cook-cuisine').value = state.cookCuisine || 'all';
+  }
+
+  function normalizeCookSearch(value) {
+    return String(value || '').normalize('NFKC').toLowerCase().trim();
+  }
+
+  function cookSearchTerms(value) {
+    return normalizeCookSearch(value).split(/[\s,、;]+/).filter(Boolean);
+  }
+
+  function setCookQuery(value) {
+    var query = cookSearchTerms(value).join(' ');
+    if (query === cookState.query) return;
+    cookState.query = query;
+    $('cook-unavailable').open = Boolean(query);
+    renderCookDishes();
+  }
+
+  function filterCookDishes(dishes, meal, cuisine, query) {
+    var terms = cookSearchTerms(query);
+    return (dishes || []).filter(function (dish) {
+      if (meal && meal !== 'all' && !(dish.meals || []).includes(meal)) return false;
+      if (cuisine && cuisine !== 'all' && (dish.cuisine || '家常菜') !== cuisine) return false;
+      if (!terms.length) return true;
+      var names = [dish.name].concat(
+        dish.ingredients || [], dish.seasonings || [],
+        dish.resolved_ingredients || [], dish.resolved_seasonings || [],
+        dish.missing_ingredients || [], dish.missing_seasonings || []
+      );
+      var text = normalizeCookSearch(names.join('\n'));
+      return terms.every(function (term) { return text.includes(term); });
+    });
+  }
+
+  function renderCookDishes() {
+    if (cookState.loadingDishes) return;
+    var root = $('cook-dishes');
+    var missingPanel = $('cook-unavailable');
+    var shoppingPanel = $('cook-shopping');
+    if (cookState.dishesError) {
+      $('cook-count').textContent = '';
+      missingPanel.hidden = true;
+      shoppingPanel.hidden = true;
+      root.innerHTML = '<div class="cook-empty">菜谱读取失败：' +
+        escapeHtml(cookState.dishesError) + '</div>';
+      return;
+    }
+    var filter = state.cookFilter || 'all';
+    var cuisine = state.cookCuisine || 'all';
+    var query = cookState.query;
+    var dishes = filterCookDishes(cookState.dishes, filter, cuisine, query);
+    var readyNames = new Set(dishes.map(function (dish) { return dish.name; }));
+    var unavailable = filterCookDishes(cookState.unavailable, filter, cuisine, query).filter(function (dish) {
+      return !readyNames.has(dish.name);
+    });
+    var readOnly = Boolean(state.data && state.data.preview);
+    var disabled = cookState.shoppingRequest ? ' disabled' : '';
+    var shoppingItems = cookState.shoppingItems;
+    shoppingPanel.hidden = !shoppingItems.length;
+    $('cook-shopping-count').textContent = '采购清单（' + shoppingItems.length + ' 项）';
+    var nextTrip = (cookState.shoppingNextAt || '').match(/^\d{4}-(\d{2})-(\d{2})T(\d{2}:\d{2})$/);
+    var shoppingStatus = cookState.canRequestShopping ? '等待生成买菜日程' : '日程采购已关闭';
+    if (cookState.shoppingNextAt === null) shoppingStatus = '暂时无法核对采购日程';
+    if (nextTrip) {
+      shoppingStatus = '预计 ' + Number(nextTrip[1]) + ' 月 ' + Number(nextTrip[2]) + ' 日 ' + nextTrip[3] + ' 入库';
+    }
+    $('cook-shopping-status').textContent = shoppingStatus;
+    $('cook-shopping-items').innerHTML = shoppingItems.map(function (name) {
+      return '<li><span>' + escapeHtml(name) + '</span>' + (readOnly ? '' :
+        '<button type="button" class="mini-btn" data-remove-grocery="' + escapeHtml(name) + '"' +
+        ' aria-label="移除' + escapeHtml(name) + '"' + disabled + '>移除</button>') + '</li>';
+    }).join('');
+    missingPanel.hidden = !unavailable.length;
+    if (!dishes.length && unavailable.length) missingPanel.open = true;
+    $('cook-unavailable-count').textContent = '缺料菜谱（' + unavailable.length + ' 道）';
+    $('cook-unavailable-list').innerHTML = unavailable.map(function (dish) {
+      var ingredients = dish.missing_ingredients || [];
+      var seasonings = dish.missing_seasonings || [];
+      var missing = [ingredients.length && ('缺食材：' + ingredients.join('、')),
+        seasonings.length && ('缺调料：' + seasonings.join('、'))]
+        .filter(Boolean).join(' · ');
+      var queued = ingredients.concat(seasonings).every(function (name) {
+        return shoppingItems.indexOf(name) >= 0;
+      });
+      var action = !cookState.canRequestShopping || readOnly ? '' :
+        '<button type="button" class="mini-btn" data-shop-dish="' + escapeHtml(dish.name) + '"' +
+        (queued ? ' disabled' : disabled) + '>' + (queued ? '已在采购清单' : '加入采购清单') + '</button>';
+      return '<li><strong>' + escapeHtml(dish.name) + '</strong><span>' + escapeHtml(missing) +
+        '</span>' + action + '</li>';
+    }).join('');
+    $('cook-count').textContent = '可制作 ' + dishes.length + ' 道';
     if (!dishes.length) {
-      root.innerHTML = '<div class="cook-empty">' +
-        (filter === 'all'
+      if (query && !unavailable.length) {
+        root.innerHTML = '<div class="cook-empty"><p>当前筛选下没有匹配的菜谱。</p>' +
+          '<button type="button" class="mini-btn" data-cook-clear-search>清除搜索</button></div>';
+        return;
+      }
+      root.innerHTML = unavailable.length ? '' : '<div class="cook-empty">' +
+        (!cookState.dishes.length
           ? '冰箱里凑不出一整道菜，先去买菜吧。'
-          : '这个时段没有合适的菜。') + '</div>';
+          : '当前餐次和菜系没有食材齐全的菜，换个筛选或补充食材吧。') + '</div>';
       return;
     }
     root.innerHTML = dishes.map(function (dish) {
       var ingredients = (dish.ingredients || []).join('、');
       var meals = (dish.meals || []).join(' / ');
       return '<button type="button" class="cook-dish" data-name="' + escapeHtml(dish.name) + '">' +
-        ItemArtwork.draw(dish, 'dish') + '<span class="cook-dish-name">' + escapeHtml(dish.name) + '</span>' +
-        '<span class="cook-dish-meta">食材：' + escapeHtml(ingredients) + '</span>' +
-        '<span class="cook-dish-foot"><span>' + escapeHtml(dish.method || '家常做法') + '</span>' +
+        ItemArtwork.draw(dish, 'dish') + '<span class="cook-dish-name">' + escapeHtml(dish.name) +
+        (dish.custom ? '<em class="cook-tag">自制</em>' : '') + '</span>' +
+        '<span class="cook-dish-meta">食材：' + escapeHtml(ingredients) +
+        (dish.seasonings && dish.seasonings.length ? '；调料：' + escapeHtml(dish.seasonings.join('、')) : '') + '</span>' +
+        '<span class="cook-dish-foot"><span>' + escapeHtml(dish.cuisine || '家常菜') + ' · ' +
+        escapeHtml(dish.method || '家常做法') + '</span>' +
         '<em>' + escapeHtml(meals) + '</em></span></button>';
     }).join('');
   }
@@ -211,11 +395,22 @@
     }
     if (!dish) return;
     clearCookRuntime();
+    clearCookPoll();
+    cookState.serving = null;
     cookState.dish = dish;
+    var choices = cookState.scheduledMeals.filter(function (meal) { return meal.dish === dish.name; });
+    var mealSelect = $('cook-meal-event');
+    mealSelect.innerHTML = '<option value="">单独下厨</option>' + choices.map(function (meal) {
+      return '<option value="' + escapeHtml(meal.id) + '">日程' + escapeHtml(meal.meal) +
+        ' · ' + escapeHtml(String(meal.end_at).slice(11)) + ' 结束</option>';
+    }).join('');
+    mealSelect.value = '';
+    $('cook-plan-meal').classList.toggle('hidden', !choices.length);
     cookState.games = COOK_GAMES.slice();
     cookState.gameIndex = 0;
     cookState.scores = [];
     cookState.result = null;
+    cookState.submission = null;
     $('cook-dish-step').classList.add('hidden');
     $('cook-game-step').classList.remove('hidden');
     $('cook-result-step').classList.add('hidden');
@@ -488,31 +683,67 @@
   }
 
   function finishCookGame() {
+    if (!cookState.dish || cookState.submission) return;
     clearCookRuntime();
     var total = 0;
     var count = cookState.scores.length;
     for (var i = 0; i < count; i++) total += cookState.scores[i];
     var average = Math.round(total / Math.max(1, count));
+    cookState.submission = {
+      dish: cookState.dish.name,
+      score: average,
+      persona: String(state.persona || ''),
+      meal_event_id: $('cook-meal-event').value || '',
+      request_id: 'cook-' + (typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)),
+      pending: false,
+      done: false
+    };
+    submitCookResult(cookState.submission);
+  }
+
+  function submitCookResult(submission) {
+    if (submission !== cookState.submission || submission.pending || submission.done) return;
+    submission.pending = true;
     $('cook-game-step').classList.add('hidden');
     $('cook-result-step').classList.remove('hidden');
     $('cook-result-dish').innerHTML = '<div class="cook-cooking">正在尝味道...</div>';
     $('cook-taste').innerHTML = '';
     $('cook-reply').classList.add('hidden');
     $('cook-reply').textContent = '';
-    fetch('/api/cooking/cook', {
+    $('cook-serve').classList.add('hidden');
+    var url = '/api/cooking/cook' + (submission.persona ? '?persona=' + encodeURIComponent(submission.persona) : '');
+    return fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dish: cookState.dish.name, score: average })
+      body: JSON.stringify({ dish: submission.dish, score: submission.score, request_id: submission.request_id,
+                             meal_event_id: submission.meal_event_id })
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
-        if (!data.ok) throw new Error(data.error || '做菜失败');
+        if (submission !== cookState.submission) return;
+        if (!data.ok) {
+          var failure = new Error(data.error || '做菜失败');
+          failure.mealUnavailable = data.code === 'meal_unavailable';
+          throw failure;
+        }
+        submission.done = true;
         cookState.result = data;
         renderCookResult(data);
       })
       .catch(function (error) {
-        $('cook-result-dish').innerHTML = '<div class="cook-empty">' +
-          escapeHtml(error.message) + '</div>';
+        if (submission !== cookState.submission) return;
+        var saveSeparately = error.mealUnavailable && submission.meal_event_id;
+        $('cook-result-dish').innerHTML = '<div class="cook-empty">' + escapeHtml(error.message) +
+          '</div><button type="button" id="cook-retry-same">' +
+          (saveSeparately ? '按单独下厨保存' : '重试保存这次结果') + '</button>';
+        $('cook-retry-same').addEventListener('click', function () {
+          if (saveSeparately) submission.meal_event_id = '';
+          submitCookResult(submission);
+        });
+      })
+      .finally(function () {
+        submission.pending = false;
       });
   }
 
@@ -524,16 +755,19 @@
       '<button type="button" class="cook-result-card" id="cook-result-card">' +
       '<span class="cook-result-emoji">🍲</span>' +
       '<span class="cook-result-info"><b>' + escapeHtml(dish.name || '') + '</b>' +
-      '<small>食材：' + escapeHtml((dish.ingredients || []).join('、')) + '</small>' +
-      '<small>' + escapeHtml(dish.method || '家常做法') + '</small></span></button>';
+      '<small>食材：' + escapeHtml((dish.ingredients || []).join('、')) +
+      (dish.seasonings && dish.seasonings.length ? '；调料：' + escapeHtml(dish.seasonings.join('、')) : '') + '</small>' +
+      '<small>' + escapeHtml(dish.method || '家常做法') + '</small>' +
+      (dish.description ? '<small>' + escapeHtml(dish.description) + '</small>' : '') + '</span></button>';
     $('cook-taste').innerHTML =
       '<div class="cook-taste-line"><span class="cook-grade grade-' + escapeHtml(taste.grade || 'C') + '">' +
       escapeHtml(taste.grade || '') + '</span><b>' + escapeHtml(taste.label || '') + '</b>' +
       '<span class="cook-score">' + escapeHtml(String(taste.score != null ? taste.score : '')) +
-      ' 分</span></div><p>' + escapeHtml(taste.comment || '') + '</p>';
+      ' 分</span></div><p>' + escapeHtml(taste.comment || '') + '</p>' +
+      (data.scheduled_meal ? '<p>已计入日程' + escapeHtml(data.scheduled_meal.meal) + '，食材已结算。</p>' : '');
     $('cook-serve').classList.remove('hidden');
     $('cook-serve').disabled = false;
-    $('cook-serve').textContent = '点这道菜，叫月月来吃饭';
+    $('cook-serve').textContent = ('点这道菜，叫' + herName() + '来吃饭');
     $('cook-reply').classList.add('hidden');
     $('cook-reply').textContent = '';
     var card = $('cook-result-card');
@@ -541,47 +775,57 @@
   }
 
   function serveCookedDish() {
-    if (!cookState.result || cookState.pollTimer) return;
+    if (!cookState.result || cookState.serving) return;
+    var invitation = { result: cookState.result };
+    cookState.serving = invitation;
     var dish = cookState.result.dish || {};
     var taste = cookState.result.taste || {};
     $('cook-serve').disabled = true;
     $('cook-serve').textContent = '去叫她了...';
     $('cook-reply').classList.remove('hidden');
-    $('cook-reply').textContent = '她正往餐桌这边走...';
+    $('cook-reply').textContent = '正在传达用餐邀请...';
     fetch('/api/cooking/serve', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dish: dish.name, taste: taste })
+      body: JSON.stringify({ dish: dish.name, taste: taste,
+        cooking_request_id: (cookState.submission && cookState.submission.request_id) || '' })
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (cookState.serving !== invitation) return;
         if (!data.ok) throw new Error(data.error || '呼叫失败');
-        pollCookReply(data.id, Date.now());
+        pollCookReply(data.id, Date.now(), invitation);
       })
       .catch(function (error) {
+        if (cookState.serving !== invitation) return;
+        cookState.serving = null;
         $('cook-serve').disabled = false;
         $('cook-serve').textContent = '再叫她一次';
         $('cook-reply').textContent = '没叫应：' + error.message;
       });
   }
 
-  function pollCookReply(id, startedAt) {
+  function pollCookReply(id, startedAt, invitation) {
+    if (cookState.serving !== invitation) return;
     cookState.pollTimer = window.setTimeout(function () {
+      if (cookState.serving !== invitation) return;
       fetch('/api/interact?id=' + encodeURIComponent(id), { cache: 'no-store' })
         .then(function (response) { return response.json(); })
         .then(function (data) {
+          if (cookState.serving !== invitation) return;
           if (!data.ok) throw new Error(data.error || '读取失败');
           if (data.pending) {
             if (Date.now() - startedAt > 45000) throw new Error('她好像没听见');
-            pollCookReply(id, startedAt);
+            pollCookReply(id, startedAt, invitation);
             return;
           }
-          var reply = data.response || {};
-          $('cook-reply').textContent = reply.speech || reply.reply || reply.text || '她过来了。';
-          $('cook-serve').textContent = '她已经上桌了';
+          $('cook-reply').textContent = interactionReplyText(data.response);
+          $('cook-serve').textContent = '已收到她的回复';
           clearCookPoll();
         })
         .catch(function (error) {
+          if (cookState.serving !== invitation) return;
+          cookState.serving = null;
           $('cook-serve').disabled = false;
           $('cook-serve').textContent = '再叫她一次';
           $('cook-reply').textContent = '没叫应：' + error.message;

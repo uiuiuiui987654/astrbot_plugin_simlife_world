@@ -1,4 +1,4 @@
-"""Multi-day travel planning for the virtual life schedule.
+"""Multi-day travel planning for her daily schedule.
 
 The module keeps a small ``trips.json`` store next to the plugin data and turns
 each trip into a phase (countdown, eve, depart, away, return, afterglow) that the
@@ -25,6 +25,7 @@ PHASES = ("none", "countdown", "eve", "depart", "away", "return", "afterglow")
 AWAY_PHASES = ("depart", "away", "return")
 
 HOME_ROOMS = ('客厅', '浴室', '厨房', '餐厅', '健身室', '阳台', '玄关', '卧室', '衣帽间', '书房', '画室', '影音室', '露台', '楼梯厅', '车库')
+HOME_WORDS = ("家", "在家", "家里", "家中", "自己家", "宅家")
 TRANSIT_WORDS = (
     "机场",
     "高铁",
@@ -46,6 +47,9 @@ TRANSIT_WORDS = (
     "打车",
     "路上",
 )
+# 本地也常见的出行字样（地铁、打车、路上）不能用来判断她是否已在外地
+LOCAL_TRANSIT_WORDS = ("地铁", "打车", "路上")
+LONG_DISTANCE_WORDS = tuple(word for word in TRANSIT_WORDS if word not in LOCAL_TRANSIT_WORDS)
 LODGING_WORDS = ("住处", "酒店", "民宿", "旅馆", "客栈", "公寓", "青旅", "别墅")
 
 TAG_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -167,12 +171,23 @@ def is_home_location(location: str) -> bool:
     text = str(location or "").strip()
     if not text:
         return False
-    return any(room in text for room in HOME_ROOMS)
+    # 日程里常直接写「家」「家里」；「农家乐」「家具店」这类不算
+    if text in HOME_WORDS or text.startswith(("家·", "家里", "家中")):
+        return True
+    # 和面板同一规则：「二楼书房」算家里，「西餐厅」「露台酒吧」不算
+    from .view_state import _home_word_in
+
+    return any(_home_word_in(text, room) for room in HOME_ROOMS)
 
 
 def is_transit_location(location: str) -> bool:
     text = str(location or "").strip()
     return any(word in text for word in TRANSIT_WORDS)
+
+
+def is_long_distance_location(location: str) -> bool:
+    text = str(location or "").strip()
+    return any(word in text for word in LONG_DISTANCE_WORDS)
 
 
 def is_lodging_location(location: str) -> bool:
@@ -334,6 +349,11 @@ class TravelService:
         self.lock = threading.RLock()
         self._catalog: list[dict[str, Any]] | None = None
         self._trips: list[Trip] | None = None
+
+    def reset(self) -> None:
+        """丢掉内存里的行程缓存（恢复备份后调用），下次从文件重新读。"""
+        with self.lock:
+            self._trips = None
 
     # ------------------------------------------------------------------ config
 
@@ -751,7 +771,6 @@ class TravelService:
         target: date,
         settings: dict | None = None,
     ) -> str:
-        config = self.settings(settings)
         if trip is None or phase == "none":
             return ""
         day = trip.day(target)
@@ -877,7 +896,7 @@ class TravelService:
             index
             for index, item in enumerate(timeline)
             if city in str(item.location or "")
-            or is_transit_location(item.location)
+            or is_long_distance_location(item.location)
         ]
         if not city_hits:
             if phase != "away":
@@ -1028,7 +1047,7 @@ class TravelService:
             return "目的地库是空的。"
         domestic = [item for item in catalog if item.get("region") != "overseas"]
         overseas = [item for item in catalog if item.get("region") == "overseas"]
-        lines = ["✈️ 可选目的地（用「/虚拟日程 旅行 规划 <名字> <出发日期> <天数>」安排）"]
+        lines = ["✈️ 可选目的地（用「/日程 旅行 规划 <名字> <出发日期> <天数>」安排）"]
         if region != "overseas" and domestic:
             lines.append(
                 "国内："

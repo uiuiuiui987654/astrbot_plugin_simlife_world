@@ -13,10 +13,10 @@
     var info = data.affection || {};
     var score = Number(info.score || 0);
     var actions = [
-      { id: 'headpat', label: '摸摸头', text: '（你摸了摸月月的头）', need: 100, points: 2 },
-      { id: 'handhold', label: '牵手', text: '（你伸手牵住月月）', need: 250, points: 3 },
-      { id: 'hug', label: '抱抱', text: '（你抱了抱月月）', need: 450, points: 4 },
-      { id: 'kiss', label: '亲一下', text: '（你凑近亲了亲月月）', need: 650, points: 6 }
+      { id: 'headpat', label: '摸摸头', text: ('（你摸了摸' + herName() + '的头）'), need: 100, points: 2 },
+      { id: 'handhold', label: '牵手', text: ('（你伸手牵住' + herName() + '）'), need: 250, points: 3 },
+      { id: 'hug', label: '抱抱', text: ('（你抱了抱' + herName() + '）'), need: 450, points: 4 },
+      { id: 'kiss', label: '亲一下', text: ('（你凑近亲了亲' + herName() + '）'), need: 650, points: 6 }
     ];
     var next = info.next_score
       ? '距离下一阶段还差 ' + Math.max(0, Number(info.next_score) - score) + ' 点'
@@ -37,7 +37,8 @@
         Number(info.daily_cap) +
         (dailyLeft > 0 ? ' · 还能加 ' + dailyLeft : ' · 今天的好感已满') + '</div>';
     }
-    html += '<div class="relations-nickname"><label>怎么称呼她</label>' +
+    // nickname 是她对主人的称呼（后端提示词：你称呼主人为「…」）
+    html += '<div class="relations-nickname"><label>' + escapeHtml(herName()) + '怎么称呼你</label>' +
       '<input id="relations-nickname" maxlength="12" value="' +
       escapeHtml(info.nickname || '主人') + '">' +
       '<button type="button" class="mini-btn" id="relations-nickname-save">保存</button>' +
@@ -171,14 +172,14 @@
       showToast('还没有关系记录可以导出');
       return;
     }
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
     var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
-    link.download = '虚拟人生-关系年表-' + day + '.csv';
+    link.download = '模拟人生-关系年表-' + day + '.csv';
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -207,6 +208,11 @@
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '称呼没保存');
         showToast('称呼已改为「' + data.nickname + '」');
+        // 先把新称呼写回本地状态，再重画；否则会按旧的 state.data 画回旧称呼
+        if (state.data) {
+          state.data.affection = state.data.affection || {};
+          state.data.affection.nickname = data.nickname;
+        }
         renderRelations();
         fetchState();
       })
@@ -335,7 +341,7 @@
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = palette.title;
     ctx.font = '600 30px "Microsoft YaHei", sans-serif';
-    ctx.fillText('虚拟人生 · 生活周报', 56, 68);
+    ctx.fillText('模拟人生 · 生活周报', 56, 68);
     ctx.fillStyle = palette.sub;
     ctx.font = '18px "Microsoft YaHei", sans-serif';
     ctx.fillText(
@@ -385,11 +391,11 @@
     ctx.fillText('支出 ' + Number(report.expense || 0) + ' 元', 300, 462);
     ctx.fillText('余额 ' + Number(report.balance || 0) + ' 元', 544, 462);
     ctx.fillText('关系 ' + String(report.affection_level || '陌生'), 788, 462);
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var download = function (href) {
       var link = document.createElement('a');
       link.href = href;
-      link.download = '虚拟人生-周报图表-' + day + '.png';
+      link.download = '模拟人生-周报图表-' + day + '.png';
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -507,12 +513,30 @@
     var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
-    link.download = '虚拟人生-周报-' + String(report.end || new Date().toISOString().slice(0, 10)) + '.csv';
+    link.download = '模拟人生-周报-' + String(report.end || dateKeyFromDate(new Date())) + '.csv';
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     showToast('周报已导出');
+  }
+
+  // Habits she keeps, just picked up, or is letting go (from the last two weeks of schedules).
+  function habitsSection(habits) {
+    if (!habits) return '';
+    var groups = [
+      ['kept', '坚持中', function (item) { return '近 7 天 ' + item.recent + ' 天' + (item.since ? ' · 从 ' + String(item.since).slice(5) + ' 起' : ''); }],
+      ['new', '刚开始', function (item) { return '这周 ' + item.recent + ' 天'; }],
+      ['slipping', '快放下了', function (item) { return '上周 ' + item.earlier + ' 天 → 这周 ' + item.recent + ' 天'; }]
+    ];
+    var rows = '';
+    groups.forEach(function (group) {
+      (habits[group[0]] || []).forEach(function (item) {
+        rows += '<div class="weekly-entry"><span>' + escapeHtml(group[1]) + '</span><b>' +
+          escapeHtml(item.name || '') + '</b><small>' + escapeHtml(group[2](item)) + '</small></div>';
+      });
+    });
+    return rows ? '<div class="weekly-section"><h4>生活习惯</h4>' + rows + '</div>' : '';
   }
 
   function renderWeekly() {
@@ -530,12 +554,15 @@
         ? '最近三十天'
         : '最近七天';
     body.innerHTML = '<p class="inventory-empty">整理这一段时间...</p>';
+    // 快速切换范围时，只认最后一次请求的结果
+    var token = state.weeklyToken = (state.weeklyToken || 0) + 1;
     fetch('/api/weekly?persona=' + encodeURIComponent(persona) +
       '&days=' + days, {
       cache: 'no-store'
     })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        if (token !== state.weeklyToken) return;
         if (!data.ok) throw new Error(data.error || '周报打不开');
         var report = data.report || {};
         var previous = data.previous || {};
@@ -695,9 +722,11 @@
           });
           html += '</div>';
         }
+        html += habitsSection(data.habits);
         body.innerHTML = html;
       })
       .catch(function (error) {
+        if (token !== state.weeklyToken) return;
         body.innerHTML = '<p class="inventory-empty">' +
           escapeHtml(error && error.message ? error.message : '周报打不开') +
           '</p>';

@@ -63,7 +63,7 @@
         ''
       ].join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var filtered = Boolean(query) || (state.shelfFilter || 'all') !== 'all';
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'

@@ -1,0 +1,45 @@
+
+/* 明日控制台 */
+.tomorrow-locked {
+  margin: 0 0 14px; padding: 10px 12px; border-radius: 12px; line-height: 1.6; font-size: 14px;
+  background: #fdf1e3; border: 1px solid rgba(214, 160, 96, .5); color: #8a5a22;
+}
+.tomorrow-now { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; margin: 0 0 10px; }
+.tomorrow-now b { font-size: 17px; font-weight: 600; }
+.tomorrow-now small { flex-basis: 100%; color: #80715e; }
+.tomorrow-tag { padding: 2px 9px; border-radius: 999px; background: #eef1ea; color: #5f6f63; font-size: 12.5px; }
+.tomorrow-tag.by-hand { background: #e6f0fa; color: #3f6590; }
+.tomorrow-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 10px; margin-bottom: 10px; }
+.tomorrow-form label { display: grid; gap: 4px; font-size: 13px; color: #80715e; min-width: 0; }
+.tomorrow-form label.tomorrow-wide { grid-column: 1 / -1; }
+.tomorrow-form input, .tomorrow-form select {
+  width: 100%; box-sizing: border-box; padding: 7px 9px; border-radius: 10px; font: inherit; font-size: 14px;
+  color: #3d342a; background: #fffdf8; border: 1px solid rgba(160, 140, 110, .4);
+}
+.tomorrow-form input:focus-visible, .tomorrow-form select:focus-visible { outline: 2px solid #c98f4a; outline-offset: 1px; }
+.tomorrow-form input:disabled, .tomorrow-form select:disabled { opacity: .55; }
+.tomorrow-hint { display: block; margin-top: 8px; color: #80715e; line-height: 1.6; }
+.tomorrow-entries { display: grid; gap: 6px; margin-bottom: 12px; }
+.tomorrow-entry {
+  display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  padding: 8px 10px; border-radius: 12px; background: rgba(255, 248, 236, .75); border: 1px solid rgba(214, 186, 140, .45);
+}
+.tomorrow-entry time { color: #8b6f4d; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.tomorrow-entry span { min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.tomorrow-entry span small { display: block; color: #80715e; }
+.tomorrow-entry.wish { background: #f4f2ee; border-style: dashed; }
+@media (max-width: 520px) {
+  .tomorrow-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tomorrow-entry { grid-template-columns: minmax(0, 1fr) auto; }
+  .tomorrow-entry time { grid-column: 1 / -1; }
+}
+.tomorrow-days { display: flex; gap: 6px; margin-bottom: 14px; }
+.tomorrow-days .mini-btn { flex: 1; padding: 7px 0; }
+.tomorrow-days .mini-btn.active { background: #5f7a5e; border-color: #5f7a5e; color: #fff; }
+.mini-btn.tomorrow-go { padding: 8px 16px; }
+.mini-btn.tomorrow-go:disabled { opacity: .6; cursor: default; }
+.tomorrow-timeline { display: grid; gap: 4px; margin-top: 12px; font-size: 14px; }
+.tomorrow-timeline div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; padding: 5px 0; border-top: 1px dashed rgba(160, 140, 110, .25); }
+.tomorrow-timeline time { color: #8b6f4d; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.tomorrow-timeline span { min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.tomorrow-timeline small { display: block; color: #80715e; }

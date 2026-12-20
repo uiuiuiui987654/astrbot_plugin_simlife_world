@@ -3,10 +3,10 @@
   margin: 6px 0 8px;
   padding: 6px 9px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid #d9e1cf;
   background: rgba(255, 255, 255, 0.04);
   color: rgba(232, 240, 244, 0.68);
-  font-size: 10.5px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 .item-state.hidden { display: none; }
@@ -15,21 +15,31 @@
   background: rgba(125, 219, 166, 0.09);
   color: #b9efc5;
 }
+/* 她不在家（外出、在路上、旅行）时点家具的提示 */
+.item-away {
+  margin: 6px 0 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(196, 132, 40, 0.45);
+  background: rgba(240, 190, 110, 0.16);
+  color: #7a4b0c;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.item-away b { font-weight: 600; margin-right: 4px; }
+.item-away.hidden { display: none; }
+.item-popover.her-away .pop-action:disabled,
+.item-popover.her-away #interact-action:disabled,
+.item-popover.her-away #game-open:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .item-state.off {
-  border-color: rgba(255, 255, 255, 0.1);
+  border-color: #d9e1cf;
   background: rgba(255, 255, 255, 0.03);
   color: rgba(232, 240, 244, 0.5);
 }
 
-/* 身体状态 HUD */
-.need-pills {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 5px;
-}
 .pending-actions {
   display: flex;
   align-items: center;
@@ -44,7 +54,7 @@
   color: #ffd9a3;
   border-radius: 999px;
   padding: 5px 12px;
-  font-size: 12px;
+  font-size: 13.5px;
   cursor: pointer;
   animation: pending-pulse 2.2s ease-in-out infinite;
 }
@@ -71,11 +81,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+  font-size: 12.5px;
   color: rgba(255, 217, 163, 0.6);
 }
 .pending-actions-label {
-  font-size: 11px;
+  font-size: 13px;
   letter-spacing: 0.04em;
   color: rgba(255, 217, 163, 0.72);
   padding: 0 2px;
@@ -88,7 +98,7 @@
   height: 24px;
   border-radius: 50%;
   padding: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 22px;
   cursor: pointer;
   touch-action: manipulation;
@@ -106,51 +116,13 @@
   max-width: min(360px, calc(100vw - 36px));
   padding: 8px;
   border-radius: 14px;
-  background: rgba(20, 22, 30, 0.86);
+  background: #eef2e6;
   border: 1px solid rgba(255, 196, 120, 0.3);
   backdrop-filter: blur(8px);
 }
 @keyframes pending-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(255, 180, 90, 0); }
   50% { box-shadow: 0 0 0 4px rgba(255, 180, 90, 0.08); }
-}
-.need-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 6px;
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(232, 240, 244, 0.72);
-  font-size: 10px;
-  line-height: 1.25;
-  white-space: nowrap;
-}
-.need-pill.energy { border-color: rgba(240, 196, 110, 0.32); color: #f0cf91; }
-.need-pill.satiety { border-color: rgba(240, 160, 120, 0.3); color: #efb79c; }
-.need-pill.hydration { border-color: rgba(120, 190, 240, 0.32); color: #a9d6f5; }
-.need-pill.hygiene { border-color: rgba(137, 205, 230, 0.3); color: #a7d9ec; }
-.need-pill.mood { border-color: rgba(180, 166, 240, 0.32); color: #cfc3f4; }
-.need-pill.willingness { border-color: rgba(190, 230, 150, 0.32); color: #d3edb0; }
-.need-pill.health { border-color: rgba(240, 150, 150, 0.34); color: #f0b3b3; }
-.need-pill.sick { border-color: rgba(240, 120, 120, 0.5); background: rgba(240, 120, 120, 0.12); color: #ffb1b1; }
-.need-pill.recovering { border-color: rgba(240, 190, 120, 0.45); background: rgba(240, 190, 120, 0.1); color: #f2d19b; }
-.need-pill.weak { border-color: rgba(190, 160, 230, 0.35); color: #d4c2ef; }
-.need-pill.debt { border-color: rgba(220, 150, 170, 0.35); color: #e8b7c4; }
-.need-pill.good-sleep { border-color: rgba(150, 200, 230, 0.45); background: rgba(150, 200, 230, 0.09); color: #b9dcf0; }
-.need-pill.afternoon-dip { border-color: rgba(220, 200, 140, 0.42); background: rgba(220, 200, 140, 0.07); color: #e4d3a0; }
-.need-pill.morning-grogginess { border-color: rgba(180, 190, 230, 0.42); background: rgba(180, 190, 230, 0.07); color: #c9d1ef; }
-.need-pill.evening-sleepiness { border-color: rgba(150, 165, 220, 0.45); background: rgba(150, 165, 220, 0.08); color: #c3cdf2; }
-.need-pill.social-satisfied { border-color: rgba(180, 220, 170, 0.42); background: rgba(180, 220, 170, 0.08); color: #c8e6bb; }
-.need-pill.social-low { border-color: rgba(230, 180, 140, 0.45); background: rgba(230, 180, 140, 0.08); color: #ecc9a4; }
-.need-pill.social-hangover { border-color: rgba(210, 175, 190, 0.42); background: rgba(210, 175, 190, 0.07); color: #dfc0ce; }
-.need-pill.discomfort { border-color: rgba(235, 170, 120, 0.42); background: rgba(235, 170, 120, 0.09); color: #edc19d; }
-.need-pill.discomfort-mid { border-color: rgba(235, 155, 100, 0.55); color: #f0b47f; }
-.need-pill.discomfort-high { border-color: rgba(235, 120, 100, 0.7); background: rgba(235, 120, 100, 0.13); color: #ffb0a0; }
-@media (max-width: 720px) {
-  .need-pills { justify-content: flex-start; }
-  .need-pill { font-size: 9px; padding: 2px 5px; }
 }
 
 
@@ -203,14 +175,14 @@
   z-index: 1;
 }
 .inventory-head h3 { margin: 0 0 3px; font-size: 16px; }
-.inventory-head small { color: #95a2b5; font-size: 11px; }
+.inventory-head small { color: #5f6f63; font-size: 13px; }
 .inventory-body { padding: 12px 16px 18px; }
 .inventory-section { margin-bottom: 16px; }
 .inventory-section h4 {
   margin: 0 0 8px;
-  font-size: 12px;
+  font-size: 13.5px;
   letter-spacing: 0.08em;
-  color: #f0b86e;
+  color: #916c3b;
   text-transform: uppercase;
 }
 .inventory-list { display: flex; flex-direction: column; gap: 7px; }
@@ -225,14 +197,14 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13.5px;
   color: #e8eef7;
 }
-.inventory-book-title span { color: #8e9caf; font-size: 10px; }
+.inventory-book-title span { color: #5f6f63; font-size: 12.5px; }
 .inventory-book-meta {
   margin-top: 4px;
-  font-size: 10px;
-  color: #9ca9ba;
+  font-size: 12.5px;
+  color: #5f6f63;
 }
 .inventory-progress {
   height: 4px;
@@ -255,13 +227,13 @@
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.035);
   border: 1px solid rgba(126, 150, 178, 0.12);
-  font-size: 11px;
+  font-size: 13px;
 }
 .inventory-icon { font-size: 15px; }
 .inventory-name { flex: 1; color: #e8eef7; }
-.inventory-category { color: #8998aa; font-size: 10px; }
-.inventory-price { color: #f0b86e; font-size: 10px; }
-.inventory-empty { margin: 8px 0; color: #95a2b5; font-size: 12px; text-align: center; }
+.inventory-category { color: #5f6f63; font-size: 12.5px; }
+.inventory-price { color: #916c3b; font-size: 12.5px; }
+.inventory-empty { margin: 8px 0; color: #5f6f63; font-size: 13.5px; text-align: center; }
 
 /* 物品操作、读书弹窗与房间摆设 */
 .inventory-book {
@@ -274,8 +246,8 @@
 .inventory-book:hover { border-color: rgba(240, 184, 110, 0.45); }
 .inventory-room-tag {
   margin-left: 5px;
-  color: #f0b86e;
-  font-size: 9px;
+  color: #916c3b;
+  font-size: 12px;
 }
 .inventory-room-select {
   width: 64px;
@@ -283,10 +255,10 @@
   border-radius: 6px;
   border: 1px solid rgba(126, 150, 178, 0.3);
   background: #151b26;
-  color: #cbd5e2;
-  font-size: 9px;
+  color: #44574a;
+  font-size: 12px;
 }
-.inventory-use, .inventory-place { padding: 2px 5px; font-size: 9px; }
+.inventory-use, .inventory-place { padding: 2px 5px; font-size: 12px; }
 .inventory-delivery { border-style: dashed; }
 .book-modal {
   position: fixed;
@@ -319,12 +291,12 @@
   border-bottom: 1px solid rgba(126, 150, 178, 0.16);
 }
 .book-head h3 { margin: 0 0 3px; font-size: 16px; }
-.book-head small { color: #95a2b5; font-size: 11px; }
+.book-head small { color: #5f6f63; font-size: 13px; }
 .book-content {
   padding: 18px 22px 24px;
   white-space: pre-wrap;
   line-height: 1.85;
-  font-size: 13px;
+  font-size: 14px;
   color: #d8e1ec;
 }
 .room-decor {
@@ -383,7 +355,7 @@
   z-index: 2;
 }
 .shop-head h3 { margin: 0 0 3px; font-size: 16px; }
-.shop-head small { color: #95a2b5; font-size: 11px; }
+.shop-head small { color: #5f6f63; font-size: 13px; }
 .shop-tools { padding: 10px 16px 0; }
 .shop-category {
   width: 100%;
@@ -392,7 +364,7 @@
   border: 1px solid rgba(126, 150, 178, 0.25);
   background: #151b26;
   color: #d8e1ec;
-  font-size: 12px;
+  font-size: 13.5px;
 }
 .shop-body { padding: 10px 16px 18px; display: flex; flex-direction: column; gap: 7px; }
 .shop-item {
@@ -406,12 +378,12 @@
 }
 .shop-icon { font-size: 21px; width: 28px; text-align: center; }
 .shop-copy { flex: 1; min-width: 0; }
-.shop-name { font-size: 12px; color: #e8eef7; }
-.shop-name small { margin-left: 5px; color: #8e9caf; font-size: 9px; }
-.shop-desc { margin-top: 3px; color: #93a1b3; font-size: 10px; }
+.shop-name { font-size: 13.5px; color: #e8eef7; }
+.shop-name small { margin-left: 5px; color: #5f6f63; font-size: 12px; }
+.shop-desc { margin-top: 3px; color: #5f6f63; font-size: 12.5px; }
 .shop-buy-box { display: flex; align-items: center; gap: 6px; }
-.shop-price { color: #f0b86e; font-size: 11px; white-space: nowrap; }
-.shop-buy { padding: 3px 8px; font-size: 10px; }
+.shop-price { color: #916c3b; font-size: 13px; white-space: nowrap; }
+.shop-buy { padding: 3px 8px; font-size: 12.5px; }
 
 /* 日记 */
 .diary-modal {
@@ -449,7 +421,7 @@
   z-index: 1;
 }
 .diary-head h3 { margin: 0 0 3px; font-size: 16px; }
-.diary-head small { color: #95a2b5; font-size: 11px; }
+.diary-head small { color: #5f6f63; font-size: 13px; }
 .diary-body { padding: 12px 16px 18px; display: flex; flex-direction: column; gap: 10px; }
 .diary-entry {
   padding: 11px 13px;
@@ -457,20 +429,20 @@
   background: rgba(255, 255, 255, 0.035);
   border: 1px solid rgba(126, 150, 178, 0.13);
 }
-.diary-date { color: #f0b86e; font-size: 10px; letter-spacing: 0.04em; }
-.diary-entry-title { margin-top: 3px; font-size: 13px; color: #e8eef7; }
+.diary-date { color: #916c3b; font-size: 12.5px; letter-spacing: 0.04em; }
+.diary-entry-title { margin-top: 3px; font-size: 14px; color: #e8eef7; }
 .diary-text {
   margin-top: 5px;
   white-space: pre-wrap;
   line-height: 1.7;
-  font-size: 11px;
-  color: #b9c5d4;
+  font-size: 13px;
+  color: #44574a;
 }
 
 .pill.affection {
   border-color: rgba(235, 140, 175, 0.45);
   background: rgba(235, 140, 175, 0.12);
-  color: #ffb7cf;
+  color: #b85173;
 }
 
 /* 关系面板与阶段动作 */
@@ -506,7 +478,7 @@
   border-bottom: 1px solid rgba(235, 140, 175, 0.16);
 }
 .relations-head h3 { margin: 0 0 3px; font-size: 16px; }
-.relations-head small { color: #b69dad; font-size: 11px; }
+.relations-head small { color: #8c687f; font-size: 13px; }
 .relations-body { padding: 14px 16px 18px; }
 .relations-score {
   display: flex;
@@ -514,16 +486,16 @@
   justify-content: space-between;
   gap: 8px;
 }
-.relations-score strong { color: #ffb7cf; font-size: 20px; }
-.relations-score span { color: #bca6b6; font-size: 12px; }
-.relations-meta { margin-top: 5px; color: #bca6b6; font-size: 11px; }
+.relations-score strong { color: #b85173; font-size: 20px; }
+.relations-score span { color: #8b6982; font-size: 13.5px; }
+.relations-meta { margin-top: 5px; color: #8b6982; font-size: 13px; }
 .relations-note {
   margin-top: 9px;
   padding: 7px 9px;
   border-radius: 8px;
   background: rgba(235, 140, 175, 0.08);
-  color: #d8bfcd;
-  font-size: 10px;
+  color: #9e6083;
+  font-size: 12.5px;
 }
 .relations-actions {
   display: grid;
@@ -543,10 +515,10 @@
   color: #f3d5e1;
   cursor: pointer;
   text-align: left;
-  font-size: 12px;
+  font-size: 13.5px;
 }
-.relations-action span { font-size: 12px; }
-.relations-action small { color: #c797ae; font-size: 9px; }
+.relations-action span { font-size: 13.5px; }
+.relations-action small { color: #a75b80; font-size: 12px; }
 .relations-action:disabled {
   cursor: not-allowed;
   opacity: 0.42;

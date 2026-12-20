@@ -7,6 +7,8 @@ the same keywords to deduct a mode-appropriate fare.
 
 from __future__ import annotations
 
+import re
+
 MODES = (
     ("步行", 0.0, "1 公里内、天气好、不赶时间"),
     ("单车", 1.5, "2-4 公里、天气好、想活动一下"),
@@ -60,9 +62,14 @@ def transport_prompt() -> str:
     return "\n".join(lines)
 
 
+# 含交通方式字样的地点名（地铁站、公交站、出租屋），不代表真的坐了这种车
+_PLACE_NOUNS = re.compile(r"(?:地铁|公交车?|巴士)(?:站|口)|出租(?:屋|房)")
+
+
 def cost_for(activity: str, default: float = 4.0) -> float:
-    text = str(activity or "")
-    for keyword, cost in MODE_COST_KEYWORDS:
-        if keyword in text:
-            return float(cost)
+    """多段出行（步行到地铁站再坐地铁）按其中最贵的那段计费。"""
+    text = _PLACE_NOUNS.sub("", str(activity or ""))
+    costs = [cost for keyword, cost in MODE_COST_KEYWORDS if keyword in text]
+    if costs:
+        return float(max(costs))
     return float(default)

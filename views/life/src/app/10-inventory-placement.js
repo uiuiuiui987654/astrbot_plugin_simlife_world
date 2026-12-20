@@ -368,7 +368,7 @@
         if (!data.ok) throw new Error(data.error || '用不了');
         var effectText = formatItemEffects(data.effects);
         var verb = itemUseVerb(data.category);
-        showToast('月月' + verb + name + (effectText ? ' · ' + effectText : ''));
+        showToast((herName()) + verb + name + (effectText ? ' · ' + effectText : ''));
         showItemEffectBurst(
           name,
           data.effects || {},

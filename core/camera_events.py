@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import timeutil
 from .jsonio import STATE_LOCK, atomic_write_json
 
 LOCK = STATE_LOCK  # shared re-entrant lock for all state files (see jsonio)
@@ -46,11 +47,8 @@ def _save(data_dir: Path, payload: dict[str, Any]) -> None:
     atomic_write_json(path, payload)
 
 
-def _parse_time(value: Any) -> datetime | None:
-    try:
-        return datetime.fromisoformat(str(value or ""))
-    except (TypeError, ValueError):
-        return None
+def _parse_time(value: Any, reference: datetime) -> datetime | None:
+    return timeutil.parse(value, reference)
 
 
 def _prune(events: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
@@ -59,7 +57,7 @@ def _prune(events: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
     for event in events:
         if not isinstance(event, dict):
             continue
-        moment = _parse_time(event.get("at"))
+        moment = _parse_time(event.get("at"), now)
         if moment is None or moment < cutoff:
             continue
         kept.append(event)
@@ -113,13 +111,17 @@ def take_pending(
             return []
         events = _prune(events, moment)
         selected = events[-max(1, int(limit)) :]
-        remaining = events[: len(events) - len(selected)]
-        if remaining:
-            personas[str(persona)] = remaining
-        else:
-            personas.pop(str(persona), None)
+        # 更早的几张不再留到下一轮，否则会在新照片之后又被当成「刚刚拍的」说一遍
+        personas.pop(str(persona), None)
         _save(data_dir, payload)
-    return [dict(event) for event in selected]
+    result = []
+    for event in selected:
+        item = dict(event)
+        taken = _parse_time(event.get("at"), moment)
+        # 拍了多久了（分钟），聊天提示可以据此不说「刚刚」
+        item["ago_minutes"] = max(0, int((moment - taken).total_seconds() // 60)) if taken else 0
+        result.append(item)
+    return result
 
 
 def peek(data_dir: Path, persona: str) -> list[dict[str, Any]]:

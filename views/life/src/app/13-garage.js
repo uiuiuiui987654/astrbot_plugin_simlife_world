@@ -21,8 +21,36 @@
     return 'white';
   }
 
+  // 车辆弹窗优先用每次轮询都会刷新的 state.data.garage，车库面板缓存只作后备
   function vehicleGarageData() {
-    return state.garageData || (state.data && state.data.garage) || {};
+    return (state.data && state.data.garage) || state.garageData || {};
+  }
+
+  // 车库/车辆操作返回的新快照同时写进两处，避免另一个面板继续显示旧油量和旧状态
+  function rememberGarage(garage) {
+    if (!garage) return;
+    state.garageData = garage;
+    if (state.data) state.data.garage = garage;
+  }
+
+  var vehicleBusy = false;
+
+  function beginVehicleRequest() {
+    if (vehicleBusy) return false;
+    vehicleBusy = true;
+    var body = $('vehicle-body');
+    if (body) {
+      body.querySelectorAll('button').forEach(function (button) {
+        button.disabled = true;
+      });
+    }
+    return true;
+  }
+
+  function failVehicleRequest(error, fallback) {
+    vehicleBusy = false;
+    showToast(error && error.message ? error.message : fallback);
+    renderVehicle();
   }
 
   function openVehicle(key) {
@@ -84,7 +112,7 @@
     if (isOut) {
       var percent = trip && trip.started_at ? garageTripPercent(trip) : 0;
       html += '<div class="garage-trip"><h4>正在路上</h4><p><b>' +
-        escapeHtml(trip.driver === 'master' ? '主人开车' : '月月载你') + '</b> · ' +
+        escapeHtml(trip.driver === 'master' ? '主人开车' : (herName() + '载你')) + '</b> · ' +
         escapeHtml(trip.destination || '') + '</p><small>出发 ' +
         escapeHtml(garageTime(trip.started_at)) + ' · 预计 ' +
         escapeHtml(garageTime(trip.eta)) + ' 回来 · ' +
@@ -113,7 +141,8 @@
   }
 
   function vehicleRefresh(result, message) {
-    if (result && result.garage) state.garageData = result.garage;
+    vehicleBusy = false;
+    if (result && result.garage) rememberGarage(result.garage);
     if (message) showToast(message);
     renderVehicle();
     fetchState();
@@ -128,6 +157,7 @@
       showToast('先选一个目的地');
       return;
     }
+    if (!beginVehicleRequest()) return;
     fetch('/api/garage/drive', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -144,13 +174,14 @@
         vehicleRefresh(data, info.name + '出发去' + destination);
       })
       .catch(function (error) {
-        showToast(error && error.message ? error.message : '开不出去');
+        failVehicleRequest(error, '开不出去');
       });
   }
 
   function vehicleReturn() {
     var key = vehicleKeyFromCar(state.vehicleKey || 'white');
     var info = VEHICLE_CARS[key];
+    if (!beginVehicleRequest()) return;
     fetch('/api/garage/return', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -162,13 +193,14 @@
         vehicleRefresh(data, info.name + '已回库');
       })
       .catch(function (error) {
-        showToast(error && error.message ? error.message : '车还没回来');
+        failVehicleRequest(error, '车还没回来');
       });
   }
 
   function vehicleRefuel() {
     var key = vehicleKeyFromCar(state.vehicleKey || 'white');
     var info = VEHICLE_CARS[key];
+    if (!beginVehicleRequest()) return;
     fetch('/api/garage/refuel', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -180,7 +212,7 @@
         vehicleRefresh(data, info.name + '已加满油');
       })
       .catch(function (error) {
-        showToast(error && error.message ? error.message : '加不了油');
+        failVehicleRequest(error, '加不了油');
       });
   }
 
@@ -213,7 +245,7 @@
       .then(function (response) { return response.json(); })
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '车库打不开');
-        state.garageData = data.garage || {};
+        rememberGarage(data.garage || {});
         renderGarage(data.garage || {});
       })
       .catch(function (error) {
@@ -251,7 +283,7 @@
         csvCell(String(item.started_at || '').replace('T', ' ').slice(0, 16))
       ].join(','));
     });
-    var day = new Date().toISOString().slice(0, 10);
+    var day = dateKeyFromDate(new Date());
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], {
       type: 'text/csv;charset=utf-8'
     });
@@ -279,7 +311,7 @@
   function garage3dMarkup(isOut, vehicle, fuel) {
     var art = document.querySelector('#garage-room .garage-room-art');
     var fallback = art ? '<div class="garage-3d-fallback">' + art.outerHTML.replace(/ id="[^"]*"/g, '') + '</div>' : '';
-    if (!use3D() || !window.Room3D || !Room3D.destinationMarkup || !Room3D.supportsDestination('garage', 'indoor')) return fallback;
+    if (!use3DWorld() || !window.Room3D || !Room3D.destinationMarkup || !Room3D.supportsDestination('garage', 'indoor')) return fallback;
     var status = isOut ? '车不在' : ((vehicle.name || '白色小车') + ' · 油量 ' + fuel + '%');
     var labelHtml = '<div class="scene-label">1F · 车库<small>' + escapeHtml(status) + '</small></div>';
     var mode = (isOut ? 'out' : 'parked') + (vehicle.plate ? '|' + String(vehicle.plate).replace(/\|/g, '') : '');
@@ -313,7 +345,7 @@
       refuelButton + '</div></div>' +
       '<div class="garage-destination-preview" id="garage-destination-preview"></div>';
     if (isOut && trip) {
-      var driver = trip.driver === 'master' ? '主人开车' : '月月载你';
+      var driver = trip.driver === 'master' ? '主人开车' : (herName() + '载你');
       var tripPercent = garageTripPercent(trip);
       html += '<div class="garage-trip"><h4>正在路上</h4>' +
         '<p><b>' + escapeHtml(driver) + '</b> · ' +
@@ -468,6 +500,7 @@
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '加不了油');
         showToast('车已加满油');
+        rememberGarage(data.garage || {});
         renderGarage(data.garage || {});
         fetchState();
       })
