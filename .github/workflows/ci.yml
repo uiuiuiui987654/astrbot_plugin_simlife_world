@@ -22,7 +22,7 @@ jobs:
         # AstrBot itself is replaced by tests/astrbot_stub.py; the plugin's own requirements are real.
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest ruff
+          pip install -r requirements.txt pytest ruff docstring-parser
       - name: Lint (ruff)
         run: ruff check .
       - name: Frontend bundles up to date

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from astrbot_plugin_simlife_world.core import followups
-from astrbot_plugin_simlife_world.core.send_result import SendCancelled
+from tests.test_send_cancellation import expect_send_cancelled
 from tests import test_segment_delivery as segment_tests
 from tests.test_proactive_concurrency import FRIEND, NOW, PERSONA, PLAN
 
@@ -107,7 +107,6 @@ class FollowupDelivery(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(self.attempt())
         await asyncio.wait_for(saving_history.wait(), 2)
         task.cancel()
-        with self.assertRaises(SendCancelled):
-            await task
+        await expect_send_cancelled(task)
         self.assertIsNone(followups.due(self.plugin.data_dir, FRIEND, NOW))
         self.plugin.policy.record_delivery.assert_called_once()
