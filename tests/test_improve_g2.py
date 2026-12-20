@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from zoneinfo import ZoneInfo
 
-from astrbot_plugin_simlife_world.core import group_reply, owner_rhythm
+from astrbot_plugin_simlife_world.core import owner_rhythm
 from astrbot_plugin_simlife_world.core.mixins import scheduling
 from astrbot_plugin_simlife_world.core.mixins.proactive import (
     GROUP_CHIME_RECORD,

@@ -39,7 +39,6 @@ class OnThisDay(unittest.TestCase):
         self.assertIn("主人说过「明天面试」", on_this_day.intent_for(memory))
 
     def test_once_a_day_and_only_sometimes(self):
-        today = date(2026, 11, 11)
         # a month back: her own small things from a week ago are the Sunday note's, not a memory
         self.write_day(date(2026, 10, 11), "楼下开了面馆")
         now = datetime(2026, 11, 11, 15, 0)

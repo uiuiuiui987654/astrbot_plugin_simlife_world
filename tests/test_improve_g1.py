@@ -15,7 +15,6 @@ from zoneinfo import ZoneInfo
 
 from astrbot_plugin_simlife_world.core import group_chatter, group_recall, group_reply, group_talk, group_voice
 from astrbot_plugin_simlife_world.core.message_generator import FOLLOW_UP_RULE, GROUP_CHIME_RULE, ProactiveMessageGenerator
-from astrbot_plugin_simlife_world.core.models import DailyPlan, TimelineItem
 from astrbot_plugin_simlife_world.core.persona import PersonaContext
 from astrbot_plugin_simlife_world.main import SimLifeWorldPlugin
 
